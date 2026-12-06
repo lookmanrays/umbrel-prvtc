@@ -1,10 +1,15 @@
+import {execFile} from 'node:child_process'
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
 import {once} from 'node:events'
+import {promisify} from 'node:util'
 
 import {describe, expect, test, vi} from 'vitest'
+import fse from 'fs-extra'
 import getPort from 'get-port'
 import type {AppGatewayConfig} from '../app-gateway/app-gateway.ts'
+import temporaryDirectory from '../utilities/temporary-directory.ts'
 
 const {execaDollar, inspectContainer, getContainer, listContainers} = vi.hoisted(() => {
 	const inspectContainer = vi.fn()
@@ -25,6 +30,135 @@ vi.mock('dockerode', () => ({
 }))
 
 import LanIngress, {appAuthDashboardRedirect} from './lan-ingress.ts'
+
+test('routes ready apps on the shared TLS listener and drops the host when the app is removed', async () => {
+	const directory = temporaryDirectory()
+	await directory.createRoot()
+	const logger = {createChildLogger: () => logger, log: vi.fn(), error: vi.fn(), verbose: vi.fn()}
+	const apps = {instances: [{id: 'photos', state: 'ready'}]}
+	const auth = {
+		authenticate: async (token: string | undefined) => {
+			if (token !== 'valid-test-session') throw new Error('Unauthorized')
+			return {accountId: 'owner'}
+		},
+		authorizeApp: vi.fn(),
+	}
+	vi.stubEnv('UMBREL_APP_SUBDOMAIN_DOMAIN', 'home.example.com')
+	const ingress = new LanIngress({dataDirectory: await directory.create(), logger, apps, auth} as never)
+	const internals = ingress as unknown as {
+		createHttpsProxyServer(upstreamPort: number, options: {routeAppSubdomains: boolean}): Promise<https.Server>
+		updateAppMuxServers(
+			routes: Array<{id: string; publicPort: number; hiddenPort: number; gateway: AppGatewayConfig}>,
+		): Promise<void>
+		closeAllServers(): Promise<void>
+	}
+	const app = http.createServer((_request, response) => response.end('application')).listen(0, '127.0.0.1')
+	const dashboard = http.createServer((_request, response) => response.end('dashboard')).listen(0, '127.0.0.1')
+	await Promise.all([once(app, 'listening'), once(dashboard, 'listening')])
+	let listener: https.Server | undefined
+
+	try {
+		await fse.ensureDir(ingress.directory)
+		await promisify(execFile)('openssl', [
+			'req',
+			'-x509',
+			'-newkey',
+			'rsa:2048',
+			'-nodes',
+			'-days',
+			'1',
+			'-subj',
+			'/CN=umbrel.local',
+			'-keyout',
+			ingress.serverKeyPath,
+			'-out',
+			ingress.serverCertificatePath,
+		])
+		const ca = await fse.readFile(ingress.serverCertificatePath)
+		const port = (dashboard.address() as net.AddressInfo).port
+		listener = await internals.createHttpsProxyServer(port, {routeAppSubdomains: true})
+		listener.listen(0, '127.0.0.1')
+		await once(listener, 'listening')
+		const tlsPort = (listener.address() as net.AddressInfo).port
+		const request = (host: string, cookie?: string) =>
+			new Promise<{status?: number; location?: string; body: string}>((resolve, reject) => {
+				https
+					.get(
+						{
+							host: '127.0.0.1',
+							port: tlsPort,
+							servername: 'umbrel.local',
+							ca,
+							headers: {host, ...(cookie ? {cookie} : {})},
+							agent: false,
+						},
+						(response) => {
+							let body = ''
+							response.setEncoding('utf8')
+							response.on('data', (chunk) => (body += chunk))
+							response.on('end', () =>
+								resolve({status: response.statusCode, location: response.headers.location, body}),
+							)
+						},
+					)
+					.on('error', reject)
+			})
+
+		expect((await request('home.example.com')).body).toBe('dashboard')
+		expect((await request('photos.home.example.com')).status).toBe(404)
+		const appPort = (app.address() as net.AddressInfo).port
+		const portReservations = Array.from({length: 2}, () => net.createServer().listen(0, '127.0.0.1'))
+		await Promise.all(portReservations.map((reservation) => once(reservation, 'listening')))
+		const [publicPort, hiddenPort] = portReservations.map(
+			(reservation) => (reservation.address() as net.AddressInfo).port,
+		)
+		await Promise.all(
+			portReservations.map((reservation) => new Promise<void>((resolve) => reservation.close(() => resolve()))),
+		)
+		await internals.updateAppMuxServers([
+			{
+				id: 'photos',
+				publicPort,
+				hiddenPort,
+				gateway: {
+					appId: 'photos',
+					appName: 'Photos',
+					appIcon: '',
+					targetProtocol: 'http',
+					targetHost: '127.0.0.1',
+					targetPort: appPort,
+					auth: false,
+					authWhitelist: ['*'],
+					authBlacklist: [],
+					trustUpstream: false,
+					timeout: 0,
+				},
+			},
+		])
+		expect(ingress.getAppSubdomainOrigin('photos')).toBe('https://photos.home.example.com')
+		const denied = await request('photos.home.example.com')
+		expect(denied.status).toBe(302)
+		expect(denied.location).toBe('https://home.example.com/app-auth?origin=subdomain&app=photos&path=%2F')
+		const allowed = await request('photos.home.example.com', '__Host-UMBREL_APP_SESSION_HTTPS=valid-test-session')
+		expect(allowed).toMatchObject({status: 200, body: 'application'})
+		expect(auth.authorizeApp).toHaveBeenCalledWith({accountId: 'owner'}, 'photos')
+		const local = await fetch(`http://127.0.0.1:${publicPort}/`)
+		expect(await local.text()).toBe('application')
+
+		await internals.updateAppMuxServers([])
+		expect(ingress.getAppSubdomainOrigin('photos')).toBeUndefined()
+		expect((await request('photos.home.example.com')).status).toBe(404)
+	} finally {
+		await internals.closeAllServers()
+		await Promise.all(
+			[app, dashboard, listener].map((server) =>
+				server ? new Promise<void>((resolve) => server.close(() => resolve())) : undefined,
+			),
+		)
+		await directory.destroyRoot()
+		vi.unstubAllEnvs()
+	}
+})
 
 describe('app gateway TCP readiness', () => {
 	function createIngress() {

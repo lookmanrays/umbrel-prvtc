@@ -16,7 +16,7 @@ import clientAddress from './client-address.ts'
 
 type AppAuthRequest = {
 	appId: string
-	origin: 'host' | 'tor'
+	origin: 'host' | 'tor' | 'subdomain'
 	redirectPath: string
 }
 
@@ -31,7 +31,7 @@ function parseAppAuthRequest(request: express.Request): AppAuthRequest {
 	if (!/^[a-zA-Z0-9-]+$/.test(appId)) throw new Error('Invalid app')
 
 	const origin = requestString(request, 'origin')
-	if (origin !== 'host' && origin !== 'tor') throw new Error('Unsupported origin')
+	if (origin !== 'host' && origin !== 'tor' && origin !== 'subdomain') throw new Error('Unsupported origin')
 
 	const requestedPath = requestString(request, 'path')
 	let redirectPath = '/'
@@ -62,6 +62,9 @@ async function appHandoffFormAction(umbreld: Umbreld, request: express.Request) 
 	if (request.protocol !== 'http' && request.protocol !== 'https') return
 
 	const appId = request.query.app
+	if (request.query.origin === 'subdomain') {
+		return typeof appId === 'string' ? umbreld.lanIngress.getAppSubdomainOrigin(appId) : undefined
+	}
 	if (request.query.origin === 'tor' && typeof appId === 'string' && /^[a-zA-Z0-9-]+$/.test(appId)) {
 		try {
 			const hiddenService = (await umbreld.apps.getApp(appId).readHiddenService()).trim()
@@ -87,6 +90,14 @@ async function allowAppHandoffFormAction(umbreld: Umbreld, request: express.Requ
 
 async function createHandoffResponse(umbreld: Umbreld, request: express.Request, appGatewayToken: string) {
 	const {appId, origin, redirectPath} = parseAppAuthRequest(request)
+	if (origin === 'subdomain') {
+		const appOrigin = umbreld.lanIngress.getAppSubdomainOrigin(appId)
+		if (!appOrigin) throw new Error('App subdomain is unavailable')
+
+		const handoff = await umbreld.auth.issueAppHandoff(appId, appGatewayToken)
+		return {url: `${appOrigin}/umbrel_/api/v1/auth/handoff`, params: {r: redirectPath, handoff}}
+	}
+
 	const app = umbreld.apps.getApp(appId)
 	const manifest = await app.readManifest()
 
@@ -121,6 +132,19 @@ export function rewriteAppAuthDevProxyPath(path: string) {
 
 export default function createAppAuthRouter(umbreld: Umbreld) {
 	const router = express.Router()
+	router.use((request, response, next) => {
+		if (
+			request.query.origin === 'subdomain' &&
+			(!request.secure || request.hostname?.toLowerCase() !== umbreld.lanIngress.appSubdomains.domain)
+		) {
+			response
+				.status(403)
+				.set('Cache-Control', 'no-store')
+				.json({error: 'Public app login requires the HTTPS dashboard'})
+			return
+		}
+		next()
+	})
 	// App login finishes with a form POST from the dedicated auth port back to
 	// the app port. Helmet's default `form-action 'self'` blocks that because
 	// ports are part of an origin. Allow the current LAN hostname on another port,
