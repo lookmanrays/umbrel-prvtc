@@ -70,6 +70,7 @@ export const apps = router({
 			if (apps.length === 0) return []
 		}
 		const torEnabled = await ctx.umbreld.store.get('torEnabled')
+		const publicDashboard = ctx.umbreld.lanIngress.appSubdomains.dashboardOrigin
 
 		const appData = await Promise.all(
 			apps.map(async (app) => {
@@ -116,6 +117,12 @@ export const apps = router({
 						icon: icon ?? `https://getumbrel.github.io/umbrel-apps-gallery/${app.id}/icon.svg`,
 						port,
 						path,
+						publicLaunch: publicDashboard
+							? {
+									dashboardOrigin: publicDashboard,
+									appOrigin: ctx.umbreld.lanIngress.getAppSubdomainOrigin(app.id) ?? null,
+								}
+							: undefined,
 						state: app.state,
 						progress: app.stateProgress,
 						autoStart,

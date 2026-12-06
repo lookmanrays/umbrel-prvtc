@@ -28,6 +28,11 @@ type LoginAttempt = {userId: string}
 type LoginResponse = HandoffResponse | {error?: {code: number; message: string}}
 const appAuthFallbackWallpaperId = '23' satisfies WallpaperId
 
+function appAuthApi(path: string) {
+	const isPublicApp = new URLSearchParams(document.location.search).get('origin') === 'subdomain'
+	return isPublicApp ? `/app-auth${path}` : path
+}
+
 function useAccounts() {
 	// isLoaded flips once the request settles (success or failure) — the page
 	// holds on the bare wallpaper until then so the single-account form never
@@ -35,10 +40,17 @@ function useAccounts() {
 	const [state, setState] = useState<{accounts: Account[]; isLoaded: boolean}>({accounts: [], isLoaded: false})
 
 	useEffect(() => {
-		fetch('/v1/account/accounts')
+		fetch(appAuthApi('/v1/account/accounts'))
 			.then(async (res) => {
 				const data = (await res.json()) as unknown
-				setState({accounts: Array.isArray(data) ? (data as Account[]) : [], isLoaded: true})
+				const accounts = Array.isArray(data) ? (data as Account[]) : []
+				setState({
+					accounts: accounts.map((account) => ({
+						...account,
+						avatarUrl: account.avatarUrl ? appAuthApi(account.avatarUrl) : account.avatarUrl,
+					})),
+					isLoaded: true,
+				})
 			})
 			.catch(() => setState({accounts: [], isLoaded: true}))
 	}, [])
@@ -128,7 +140,7 @@ export default function LoginWithUmbrel() {
 	}
 
 	useEffect(() => {
-		fetch('/v1/account/session' + document.location.search)
+		fetch(appAuthApi('/v1/account/session') + document.location.search)
 			.then(async (response) => {
 				if (response.ok) submitHandoff(await response.json())
 			})
@@ -378,7 +390,7 @@ function useLogin() {
 		shouldSubmit: () => boolean,
 	) => {
 		// Forward the query params to the login endpoint
-		return fetch('/v1/account/login' + document.location.search, {
+		return fetch(appAuthApi('/v1/account/login') + document.location.search, {
 			method: 'POST',
 			headers: {'Content-Type': 'application/json'},
 			body: JSON.stringify({userId, password, totpToken}),
@@ -436,7 +448,7 @@ function useApp(appId: string) {
 	const [app, setApp] = useState<App>({id: '', icon: '', name: ''})
 
 	useEffect(() => {
-		fetch(`/v1/apps?app=${appId}`).then(async (res) => {
+		fetch(appAuthApi(`/v1/apps?app=${encodeURIComponent(appId)}`)).then(async (res) => {
 			const data = await res.json()
 			setApp({...data, icon: appId ? `https://getumbrel.github.io/umbrel-apps-gallery/${appId}/icon.svg` : undefined})
 		})
@@ -449,7 +461,7 @@ function useWallpaperId() {
 	const [wallpaper, setWallpaper] = useState<WallpaperId>()
 
 	useEffect(() => {
-		fetch('/v1/account/wallpaper')
+		fetch(appAuthApi('/v1/account/wallpaper'))
 			.then(async (res) => {
 				const appearance = (await res.json()) as {id?: unknown}
 				const id = appearance.id

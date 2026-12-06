@@ -16,7 +16,7 @@ import clientAddress from './client-address.ts'
 
 type AppAuthRequest = {
 	appId: string
-	origin: 'host' | 'tor'
+	origin: 'host' | 'tor' | 'subdomain'
 	redirectPath: string
 }
 
@@ -31,7 +31,7 @@ function parseAppAuthRequest(request: express.Request): AppAuthRequest {
 	if (!/^[a-zA-Z0-9-]+$/.test(appId)) throw new Error('Invalid app')
 
 	const origin = requestString(request, 'origin')
-	if (origin !== 'host' && origin !== 'tor') throw new Error('Unsupported origin')
+	if (origin !== 'host' && origin !== 'tor' && origin !== 'subdomain') throw new Error('Unsupported origin')
 
 	const requestedPath = requestString(request, 'path')
 	let redirectPath = '/'
@@ -58,10 +58,20 @@ function formActionSource(protocol: string, hostname: string, port?: number | '*
 	return `${protocol}://${formattedHost}${port === undefined ? '' : `:${port}`}`
 }
 
+function getPublicHandoffOrigin(umbreld: Umbreld, request: express.Request, appId: string) {
+	const ingress = umbreld.lanIngress
+	if (request.hostname !== ingress.appSubdomains.domain) return
+
+	return ingress.getAppSubdomainOrigin(appId)
+}
+
 async function appHandoffFormAction(umbreld: Umbreld, request: express.Request) {
 	if (request.protocol !== 'http' && request.protocol !== 'https') return
 
 	const appId = request.query.app
+	if (request.query.origin === 'subdomain') {
+		return typeof appId === 'string' ? getPublicHandoffOrigin(umbreld, request, appId) : undefined
+	}
 	if (request.query.origin === 'tor' && typeof appId === 'string' && /^[a-zA-Z0-9-]+$/.test(appId)) {
 		try {
 			const hiddenService = (await umbreld.apps.getApp(appId).readHiddenService()).trim()
@@ -87,6 +97,14 @@ async function allowAppHandoffFormAction(umbreld: Umbreld, request: express.Requ
 
 async function createHandoffResponse(umbreld: Umbreld, request: express.Request, appGatewayToken: string) {
 	const {appId, origin, redirectPath} = parseAppAuthRequest(request)
+	if (origin === 'subdomain') {
+		const appOrigin = getPublicHandoffOrigin(umbreld, request, appId)
+		if (!appOrigin) throw new Error('App subdomain is unavailable')
+
+		const handoff = await umbreld.auth.issueAppHandoff(appId, appGatewayToken)
+		return {url: `${appOrigin}/umbrel_/api/v1/auth/handoff`, params: {r: redirectPath, handoff}}
+	}
+
 	const app = umbreld.apps.getApp(appId)
 	const manifest = await app.readManifest()
 

@@ -81,6 +81,12 @@ Head to **[umbrel.com/downloads](https://umbrel.com/downloads)** for the latest 
 
 If you're interested in building an app for umbrelOS or packaging an existing one, please refer to the [Umbrel App Framework documentation](https://github.com/getumbrel/umbrel-apps/blob/master/README.md).
 
+## App subdomains
+
+Set `UMBREL_APP_SUBDOMAIN_DOMAIN` in the Umbrel service environment to the dashboard's public DNS name, for example `home.example.com`. This enables app subdomains on Umbrel's existing HTTPS listener. Configure a single wildcard proxy host for `*.home.example.com` on your local reverse proxy and send it to Umbrel on HTTPS port 443. Preserve the HTTP `Host`, allow WebSocket upgrades, and verify the upstream certificate against the Umbrel CA. The upstream TLS server name can be `umbrel.local` when it appears in the Umbrel certificate.
+
+An eligible web app becomes available as `https://<app-id>.home.example.com` when it is ready. The public dashboard uses that address for the app tile. The public endpoint requires the user's Umbrel session and existing app permissions. Addresses on the local network keep their original app ports and authentication settings. Tor-only apps, proxy and overlay-management apps, and raw native TLS listeners remain on their respective private access paths.
+
 ## License
 
 umbrelOS is licensed under the PolyForm Noncommercial 1.0.0 license. TL;DR — You're free to use, fork, modify, and redistribute Umbrel for personal and nonprofit use under the same license. If you're interested in using umbrelOS for commercial purposes, such as selling plug-and-play home servers with umbrelOS, etc — please reach out to us at partner@umbrel.com.

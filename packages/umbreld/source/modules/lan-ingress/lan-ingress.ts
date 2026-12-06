@@ -22,6 +22,7 @@ import {readNativeTlsPrelude} from './native-tls-preread.ts'
 import {getNativeTlsPolicy, matchesNativeTlsHostname, type NativeTlsPolicy} from '../apps/native-tls.ts'
 import AppGateway, {readAppGatewayConfig, type AppGatewayConfig} from '../app-gateway/app-gateway.ts'
 import {lanIngressHeader} from '../server/client-address.ts'
+import AppSubdomains from './app-subdomains.ts'
 
 const NFT_BIN = '/usr/sbin/nft'
 
@@ -47,6 +48,7 @@ type AppIngressRoute = {
 	id: string
 	publicPort: number
 	hiddenPort: number
+	torOnly?: boolean
 	gateway?: AppGatewayConfig
 	nativeTls?: NativeTlsPolicy
 }
@@ -60,6 +62,7 @@ type UmbrelProxyOptions = {
 	includeForwardedFor?: boolean
 	pathPrefix?: string
 	redirectUnexpectedAppAuthNavigation?: boolean
+	routeAppSubdomains?: boolean
 }
 
 type AppMuxServer = {
@@ -68,6 +71,7 @@ type AppMuxServer = {
 	httpsProxyServer?: https.Server
 	gatewayServer?: http.Server
 	loopbackServer?: net.Server
+	publicGateway?: {server: http.Server; proxy: RequestHandler}
 }
 
 type ComposeFile = {
@@ -143,6 +147,7 @@ export default class LanIngress {
 	#activeSocketsByServer = new WeakMap<net.Server | http.Server, Set<net.Socket>>()
 	#upgradedSocketsByServer = new WeakMap<net.Server | http.Server, Set<net.Socket>>()
 	logger: Umbreld['logger']
+	readonly appSubdomains: AppSubdomains
 	directory: string
 	caCertificatePath: string
 	caKeyPath: string
@@ -154,6 +159,12 @@ export default class LanIngress {
 		this.#umbreld = umbreld
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(name.toLowerCase())
+		try {
+			this.appSubdomains = new AppSubdomains(process.env.UMBREL_APP_SUBDOMAIN_DOMAIN)
+		} catch (error) {
+			this.logger.error('App subdomains disabled because their domain is invalid', error)
+			this.appSubdomains = new AppSubdomains(undefined)
+		}
 		this.directory = `${umbreld.dataDirectory}/lan-ingress`
 		this.caCertificatePath = `${this.directory}/ca.pem`
 		this.caKeyPath = `${this.directory}/ca.key`
@@ -262,6 +273,21 @@ export default class LanIngress {
 
 	async getCaCertificate() {
 		return fse.readFile(this.caCertificatePath, 'utf8')
+	}
+
+	getAppSubdomainOrigin(appId: string) {
+		if (!this.#appMuxServers.get(appId)?.publicGateway) return
+		if (this.#umbreld.apps.instances.find((app) => app.id === appId)?.state !== 'ready') return
+
+		return this.appSubdomains.appOrigin(appId)
+	}
+
+	private getAppSubdomainProxy(host: string | undefined) {
+		const appId = this.appSubdomains.matchHost(host)
+		if (appId === undefined) return
+		if (!appId || !this.getAppSubdomainOrigin(appId)) return null
+
+		return this.#appMuxServers.get(appId)?.publicGateway?.proxy ?? null
 	}
 
 	// The old app_proxy container waited for its upstream TCP port before
@@ -499,6 +525,7 @@ export default class LanIngress {
 						port?: unknown
 						name?: unknown
 						icon?: unknown
+						torOnly?: unknown
 						nativeTlsHostnameSuffixes?: unknown
 					} | null
 					const publicPort = Number(parsed?.port)
@@ -542,7 +569,7 @@ export default class LanIngress {
 						}
 						return {
 							reservedPorts,
-							route: {id: appId, publicPort, gateway: {...gateway, targetAddress}},
+							route: {id: appId, publicPort, torOnly: parsed?.torOnly === true, gateway: {...gateway, targetAddress}},
 						}
 					}
 
@@ -556,6 +583,7 @@ export default class LanIngress {
 						route: {
 							id: appId,
 							publicPort,
+							torOnly: parsed?.torOnly === true,
 							nativeTls: getNativeTlsPolicy(parsed?.nativeTlsHostnameSuffixes, compose?.services, reservedHostnames),
 						},
 					}
@@ -821,7 +849,7 @@ export default class LanIngress {
 
 	private async ensureDashboardHttpsServer() {
 		if (this.#dashboardHttpsServer) return
-		this.#dashboardHttpsServer = await this.createHttpsProxyServer(this.#umbreld.port)
+		this.#dashboardHttpsServer = await this.createHttpsProxyServer(this.#umbreld.port, {routeAppSubdomains: true})
 		await this.listen(this.#dashboardHttpsServer, 443)
 	}
 
@@ -874,18 +902,20 @@ export default class LanIngress {
 				nextRoute &&
 				nextRoute.publicPort === entry.route.publicPort &&
 				nextRoute.hiddenPort === entry.route.hiddenPort &&
+				nextRoute.torOnly === entry.route.torOnly &&
 				JSON.stringify(nextRoute.gateway) === JSON.stringify(entry.route.gateway) &&
 				JSON.stringify(nextRoute.nativeTls) === JSON.stringify(entry.route.nativeTls)
 			) {
 				continue
 			}
+			this.#appMuxServers.delete(id)
 			await Promise.all([
 				this.closeServer(entry.server),
 				this.closeServer(entry.httpsProxyServer),
 				this.closeServer(entry.gatewayServer),
 				this.closeServer(entry.loopbackServer),
+				this.closeServer(entry.publicGateway?.server),
 			])
-			this.#appMuxServers.delete(id)
 		}
 
 		for (const route of appRoutes) {
@@ -915,7 +945,51 @@ export default class LanIngress {
 		// PREROUTING only handles incoming traffic. Host network forwarders such
 		// as Tailscale Serve also need the app's advertised port on loopback.
 		// Retry missing listeners on refresh so a temporary port conflict heals.
-		for (const entry of this.#appMuxServers.values()) await this.ensureAppLoopbackServer(entry)
+		for (const entry of this.#appMuxServers.values()) {
+			await this.ensureAppLoopbackServer(entry)
+			await this.ensurePublicAppGateway(entry)
+		}
+	}
+
+	private async ensurePublicAppGateway(entry: AppMuxServer) {
+		const {route} = entry
+		const dashboardOrigin = this.appSubdomains.dashboardOrigin
+		if (entry.publicGateway || !dashboardOrigin || !this.appSubdomains.appOrigin(route.id) || route.torOnly) return
+		// Native TLS passthrough does not provide an HTTP upstream the gateway can authenticate.
+		if (!route.gateway && route.nativeTls) return
+
+		const target: AppGatewayConfig = route.gateway ?? {
+			appId: route.id,
+			appName: route.id,
+			appIcon: '',
+			targetProtocol: 'http',
+			targetHost: '127.0.0.1',
+			targetPort: route.publicPort,
+			auth: true,
+			authWhitelist: [],
+			authBlacklist: [],
+			trustUpstream: false,
+			timeout: 0,
+		}
+		// Subdomains use the Umbrel account even when the app's local port is unprotected.
+		const {server} = new AppGateway(
+			this.#umbreld,
+			{...target, auth: true, authWhitelist: [], authBlacklist: [], trustUpstream: false},
+			{
+				appLoginOrigin: dashboardOrigin,
+				onUpstreamUnavailable: route.gateway ? () => void this.requestAppTargetRecovery(target) : undefined,
+			},
+		)
+		try {
+			await this.listen(server, 0, '127.0.0.1')
+			entry.publicGateway = {
+				server,
+				proxy: this.createProxyMiddleware(this.serverPort(server), 'https', {includeForwardedFor: false}),
+			}
+		} catch (error) {
+			await this.closeServer(server)
+			this.logger.error(`Failed to start app subdomain gateway for ${route.id}`, error)
+		}
 	}
 
 	private async ensureAppLoopbackServer(entry: AppMuxServer) {
@@ -1051,7 +1125,7 @@ export default class LanIngress {
 	}
 
 	private async createHttpsProxyServer(upstreamPort: number, options: UmbrelProxyOptions = {}) {
-		const {includeForwardedFor = true, pathPrefix} = options
+		const {includeForwardedFor = true, pathPrefix, routeAppSubdomains = false} = options
 		const middleware = this.createProxyMiddleware(upstreamPort, 'https', {includeForwardedFor, pathPrefix})
 		const server = https.createServer(
 			{
@@ -1073,8 +1147,12 @@ export default class LanIngress {
 						return
 					}
 				}
-				this.setForwardedHeaders(request, includeForwardedFor)
-				middleware(request as any, response as any, (error?: unknown) => {
+				const appProxy = routeAppSubdomains ? this.getAppSubdomainProxy(request.headers.host) : undefined
+				if (appProxy === null) return void response.writeHead(404).end()
+
+				const proxy = appProxy ?? middleware
+				this.setForwardedHeaders(request, !appProxy && includeForwardedFor)
+				proxy(request as any, response as any, (error?: unknown) => {
 					// http-proxy-middleware declines URLs it can't parse, such as GET //[
 					if (!error) return void response.writeHead(400).end()
 					// Reset instead of an error response for the same reason as the error handler above.
@@ -1086,7 +1164,7 @@ export default class LanIngress {
 		// Let umbreld and upstream apps enforce their own upload deadlines.
 		// Keep the separate timeout for receiving request headers.
 		server.requestTimeout = 0
-		this.attachProxyUpgradeHandler(server, middleware, includeForwardedFor)
+		this.attachProxyUpgradeHandler(server, middleware, includeForwardedFor, routeAppSubdomains)
 		return server
 	}
 
@@ -1161,7 +1239,12 @@ export default class LanIngress {
 		})
 	}
 
-	private attachProxyUpgradeHandler(server: http.Server, middleware: RequestHandler, includeForwardedFor: boolean) {
+	private attachProxyUpgradeHandler(
+		server: http.Server,
+		middleware: RequestHandler,
+		includeForwardedFor: boolean,
+		routeAppSubdomains = false,
+	) {
 		server.on('upgrade', (request, socket, head) => {
 			// Node.js 26 passes a stream wrapper instead of the socket when an upgrade
 			// request has a body, which the proxy can't handle. WebSocket handshakes
@@ -1170,8 +1253,12 @@ export default class LanIngress {
 			// http-proxy-middleware ignores upgrades whose URL it can't read a path from,
 			// such as GET //[ or GET foo://host, which would leave the socket open.
 			if (!URL.parse(request.url ?? '', 'http://localhost')?.pathname.startsWith('/')) return socket.destroy()
-			this.setForwardedHeaders(request, includeForwardedFor)
-			middleware.upgrade(request as any, socket, head)
+			const appProxy = routeAppSubdomains ? this.getAppSubdomainProxy(request.headers.host) : undefined
+			if (appProxy === null) return socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+
+			const proxy = appProxy ?? middleware
+			this.setForwardedHeaders(request, !appProxy && includeForwardedFor)
+			proxy.upgrade(request as any, socket, head)
 		})
 	}
 
@@ -1332,6 +1419,7 @@ export default class LanIngress {
 				this.closeServer(entry.httpsProxyServer),
 				this.closeServer(entry.gatewayServer),
 				this.closeServer(entry.loopbackServer),
+				this.closeServer(entry.publicGateway?.server),
 			]),
 		])
 		this.#appAuthHttpProxyServer = undefined

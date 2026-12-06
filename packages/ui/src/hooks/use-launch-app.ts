@@ -51,6 +51,19 @@ export function useLaunchApp() {
 		}
 
 		const open = (path?: string, protocol = location.protocol) => {
+			const launch = app.publicLaunch
+			if (launch?.dashboardOrigin === location.origin) {
+				if (!launch.appOrigin) {
+					toast.warning(t('app-store.app-not-found.title'), {area: 'app-store'})
+					return
+				}
+				const url = new URL(path ?? app.path ?? '/', launch.appOrigin)
+				if (url.origin !== launch.appOrigin) return
+
+				if (!isMember) trackOpenMut.mutate({appId})
+				window.open(url.href, '_blank', 'noopener')
+				return
+			}
 			if (!isMember) trackOpenMut.mutate({appId})
 			const url = path ? urlJoin(appToUrl(app, protocol), path) : appToUrlWithAppPath(app, protocol)
 			window.open(url, '_blank')?.focus()

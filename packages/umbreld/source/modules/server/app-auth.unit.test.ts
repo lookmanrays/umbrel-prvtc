@@ -3,9 +3,10 @@ import type {AddressInfo} from 'node:net'
 import nodePath from 'node:path'
 
 import express from 'express'
+import cookieParser from 'cookie-parser'
 import fse from 'fs-extra'
 import got from 'got'
-import {afterAll, beforeAll, describe, expect, test} from 'vitest'
+import {afterAll, beforeAll, describe, expect, test, vi} from 'vitest'
 
 import Umbreld from '../../index.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
@@ -87,4 +88,49 @@ describe('app auth account avatars', () => {
 		const response = await got(`${origin}/v1/account/wallpaper`, {responseType: 'json'})
 		expect(response.body).toEqual(resolveWallpaperAppearance('16'))
 	})
+})
+
+test('returns an app-bound HTTPS handoff only on the configured public dashboard host', async () => {
+	const issueAppHandoff = vi.fn(async () => 'one-time-code')
+	const umbreld = {
+		lanIngress: {
+			appSubdomains: {domain: 'home.example.com'},
+			getAppSubdomainOrigin: (appId: string) => (appId === 'photos' ? 'https://photos.home.example.com' : undefined),
+		},
+		auth: {authenticate: vi.fn(), issueAppHandoff},
+	} as unknown as Umbreld
+
+	const app = express()
+	app.use(cookieParser())
+	app.use((_request, response, next) => {
+		response.set('Content-Security-Policy', "form-action 'self'")
+		next()
+	})
+	app.use('/app-auth', createAppAuthRouter(umbreld))
+	const server = app.listen(0, '127.0.0.1')
+	await once(server, 'listening')
+	try {
+		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/app-auth/v1/account/session`
+		const options = {
+			searchParams: {origin: 'subdomain', app: 'photos', path: '/albums?order=new'},
+			headers: {host: 'home.example.com', cookie: 'UMBREL_APP_SESSION=test-session'},
+			throwHttpErrors: false,
+		}
+		const response = await got(url, options)
+		expect(response.statusCode).toBe(200)
+		expect(response.headers['content-security-policy']).toBe("form-action 'self' https://photos.home.example.com")
+		expect(JSON.parse(response.body)).toEqual({
+			url: 'https://photos.home.example.com/umbrel_/api/v1/auth/handoff',
+			params: {r: '/albums?order=new', handoff: 'one-time-code'},
+		})
+		expect(issueAppHandoff).toHaveBeenCalledWith('photos', 'test-session')
+
+		const wrongHost = await got(url, {...options, headers: {...options.headers, host: 'different.example.com'}})
+		expect(wrongHost.statusCode).toBe(403)
+		const missing = await got(url, {...options, searchParams: {...options.searchParams, app: 'uninstalled'}})
+		expect(missing.statusCode).toBe(403)
+		expect(issueAppHandoff).toHaveBeenCalledTimes(1)
+	} finally {
+		await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+	}
 })
