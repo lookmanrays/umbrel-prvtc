@@ -85,6 +85,8 @@ If you're interested in building an app for umbrelOS or packaging an existing on
 
 Set `UMBREL_APP_SUBDOMAIN_DOMAIN` in the Umbrel service environment to the dashboard's public DNS name, for example `home.example.com`. This enables app subdomains on Umbrel's existing HTTPS listener. Configure a single wildcard proxy host for `*.home.example.com` on your local reverse proxy and send it to Umbrel on HTTPS port 443. Preserve the HTTP `Host`, allow WebSocket upgrades, and verify the upstream certificate against the Umbrel CA. The upstream TLS server name can be `umbrel.local` when it appears in the Umbrel certificate.
 
+Send the exact public dashboard hostname to the same verified HTTPS listener so Umbrel can issue secure session cookies during the app login handoff.
+
 An eligible web app becomes available as `https://<app-id>.home.example.com` when it is ready. The public dashboard uses that address for the app tile. The public endpoint requires the user's Umbrel session and existing app permissions. Addresses on the local network keep their original app ports and authentication settings. Tor-only apps, proxy and overlay-management apps, and raw native TLS listeners remain on their respective private access paths.
 
 ## License

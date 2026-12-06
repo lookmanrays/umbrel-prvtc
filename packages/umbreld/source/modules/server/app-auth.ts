@@ -58,19 +58,12 @@ function formActionSource(protocol: string, hostname: string, port?: number | '*
 	return `${protocol}://${formattedHost}${port === undefined ? '' : `:${port}`}`
 }
 
-function getPublicHandoffOrigin(umbreld: Umbreld, request: express.Request, appId: string) {
-	const ingress = umbreld.lanIngress
-	if (request.hostname !== ingress.appSubdomains.domain) return
-
-	return ingress.getAppSubdomainOrigin(appId)
-}
-
 async function appHandoffFormAction(umbreld: Umbreld, request: express.Request) {
 	if (request.protocol !== 'http' && request.protocol !== 'https') return
 
 	const appId = request.query.app
 	if (request.query.origin === 'subdomain') {
-		return typeof appId === 'string' ? getPublicHandoffOrigin(umbreld, request, appId) : undefined
+		return typeof appId === 'string' ? umbreld.lanIngress.getAppSubdomainOrigin(appId) : undefined
 	}
 	if (request.query.origin === 'tor' && typeof appId === 'string' && /^[a-zA-Z0-9-]+$/.test(appId)) {
 		try {
@@ -98,7 +91,7 @@ async function allowAppHandoffFormAction(umbreld: Umbreld, request: express.Requ
 async function createHandoffResponse(umbreld: Umbreld, request: express.Request, appGatewayToken: string) {
 	const {appId, origin, redirectPath} = parseAppAuthRequest(request)
 	if (origin === 'subdomain') {
-		const appOrigin = getPublicHandoffOrigin(umbreld, request, appId)
+		const appOrigin = umbreld.lanIngress.getAppSubdomainOrigin(appId)
 		if (!appOrigin) throw new Error('App subdomain is unavailable')
 
 		const handoff = await umbreld.auth.issueAppHandoff(appId, appGatewayToken)
@@ -139,6 +132,19 @@ export function rewriteAppAuthDevProxyPath(path: string) {
 
 export default function createAppAuthRouter(umbreld: Umbreld) {
 	const router = express.Router()
+	router.use((request, response, next) => {
+		if (
+			request.query.origin === 'subdomain' &&
+			(!request.secure || request.hostname?.toLowerCase() !== umbreld.lanIngress.appSubdomains.domain)
+		) {
+			response
+				.status(403)
+				.set('Cache-Control', 'no-store')
+				.json({error: 'Public app login requires the HTTPS dashboard'})
+			return
+		}
+		next()
+	})
 	// App login finishes with a form POST from the dedicated auth port back to
 	// the app port. Helmet's default `form-action 'self'` blocks that because
 	// ports are part of an origin. Allow the current LAN hostname on another port,

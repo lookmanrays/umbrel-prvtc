@@ -29,9 +29,11 @@ export default class AppSubdomains {
 	matchHost(authority: string | undefined): string | null | undefined {
 		if (!this.domain || !authority) return
 
-		const hostname = authority.toLowerCase().replace(/:443$/, '')
+		const normalized = authority.toLowerCase()
+		const hostname = normalized.split(':', 1)[0].replace(/\.$/, '')
 		const suffix = `.${this.domain}`
 		if (!hostname.endsWith(suffix)) return
+		if (normalized !== hostname && normalized !== `${hostname}:443`) return null
 
 		const appId = hostname.slice(0, -suffix.length)
 		return this.appOrigin(appId) ? appId : null

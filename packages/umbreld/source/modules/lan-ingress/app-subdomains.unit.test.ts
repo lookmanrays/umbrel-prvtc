@@ -11,6 +11,8 @@ describe('app subdomain names', () => {
 		expect(subdomains.matchHost('immich.home.example.com:443')).toBe('immich')
 		expect(subdomains.appOrigin('immich')).toBe('https://immich.home.example.com')
 		expect(subdomains.matchHost('nested.immich.home.example.com')).toBeNull()
+		expect(subdomains.matchHost('unknown.home.example.com:8443')).toBeNull()
+		expect(subdomains.matchHost('unknown.home.example.com.')).toBeNull()
 	})
 
 	test('does not resolve infrastructure apps or enable routing without a domain', () => {

@@ -102,6 +102,7 @@ test('returns an app-bound HTTPS handoff only on the configured public dashboard
 
 	const app = express()
 	app.use(cookieParser())
+	app.set('trust proxy', 'loopback')
 	app.use((_request, response, next) => {
 		response.set('Content-Security-Policy', "form-action 'self'")
 		next()
@@ -113,7 +114,11 @@ test('returns an app-bound HTTPS handoff only on the configured public dashboard
 		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/app-auth/v1/account/session`
 		const options = {
 			searchParams: {origin: 'subdomain', app: 'photos', path: '/albums?order=new'},
-			headers: {host: 'home.example.com', cookie: 'UMBREL_APP_SESSION=test-session'},
+			headers: {
+				host: 'home.example.com',
+				cookie: '__Host-UMBREL_APP_SESSION_HTTPS=test-session',
+				'x-forwarded-proto': 'https',
+			},
 			throwHttpErrors: false,
 		}
 		const response = await got(url, options)
@@ -127,6 +132,12 @@ test('returns an app-bound HTTPS handoff only on the configured public dashboard
 
 		const wrongHost = await got(url, {...options, headers: {...options.headers, host: 'different.example.com'}})
 		expect(wrongHost.statusCode).toBe(403)
+		const insecure = await got(url, {
+			...options,
+			headers: {host: 'home.example.com', cookie: 'UMBREL_APP_SESSION=test-session'},
+		})
+		expect(insecure.statusCode).toBe(403)
+		expect(insecure.headers['set-cookie']).toBeUndefined()
 		const missing = await got(url, {...options, searchParams: {...options.searchParams, app: 'uninstalled'}})
 		expect(missing.statusCode).toBe(403)
 		expect(issueAppHandoff).toHaveBeenCalledTimes(1)
