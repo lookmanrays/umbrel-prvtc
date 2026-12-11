@@ -540,7 +540,7 @@ describe('selectReleaseNotes()', () => {
 
 describe('findUpdateBundle()', () => {
 	const bundle = (byte: string, details: Partial<ReleaseFile>): ReleaseFile => ({
-		sha256: 'ef'.repeat(32),
+		sha256: `${byte}ef`.repeat(16),
 		bundle: `sha512-256:${byte.repeat(32)}`,
 		...details,
 	})
@@ -565,7 +565,11 @@ describe('findUpdateBundle()', () => {
 		['rpi-tryboot', 'arm64', 'umbrelos-pi.update', '05'],
 		['grub', 'arm64', 'umbrelos-arm64.update', '06'],
 	])('picks the first bundle for a %s %s device', (bootFlow, arch, name, byte) => {
-		expect(findUpdateBundle(release, {bootFlow, arch})).toEqual({name, bundleHash: `sha512-256:${byte.repeat(32)}`})
+		expect(findUpdateBundle(release, {bootFlow, arch})).toEqual({
+			name,
+			sha256: `${byte}ef`.repeat(16),
+			bundleHash: `sha512-256:${byte.repeat(32)}`,
+		})
 	})
 
 	test.each([
