@@ -17,7 +17,7 @@ env:
   UMBRELOS_CACHE_SCOPE_SUFFIX: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && '-branch' || '' }}
 
 jobs:
-  # Detect if only UI files changed to skip heavy tests
+  # Route checks by repository and changed paths.
   detect-changes:
     name: Detect changes
     permissions:
@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       ui-only: ${{ steps.check.outputs.ui-only }}
+      docs-only: ${{ steps.check.outputs.docs-only }}
       ui-changed: ${{ steps.check.outputs.ui-changed }}
       apple-changed: ${{ steps.check.outputs.apple-changed }}
       android-changed: ${{ steps.check.outputs.android-changed }}
@@ -39,37 +40,67 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: check
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
 
-          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+          run_standard_checks() {
+            cat >> "$GITHUB_OUTPUT" <<'OUTPUTS'
+          ui-only=false
+          docs-only=false
+          ui-changed=true
+          apple-changed=true
+          android-changed=true
+          raid-changed=true
+          wallpapers-changed=true
+          OUTPUTS
+          }
 
-          # On default branch, always run all tests
-          if [[ "$GITHUB_REF" == "refs/heads/${DEFAULT_BRANCH}" || "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "ui-only=false" >> $GITHUB_OUTPUT
-            echo "ui-changed=true" >> $GITHUB_OUTPUT
-            echo "apple-changed=true" >> $GITHUB_OUTPUT
-            echo "android-changed=true" >> $GITHUB_OUTPUT
-            echo "raid-changed=true" >> $GITHUB_OUTPUT
-            echo "wallpapers-changed=true" >> $GITHUB_OUTPUT
+          FORK_CI=false
+          if [[ "$GITHUB_REPOSITORY" == "lookmanrays/umbrel-prvtc" ]]; then
+            FORK_CI=true
+          fi
+
+          if [[ "$GITHUB_REF" == refs/tags/* || ("$FORK_CI" == false && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH") ]]; then
+            run_standard_checks
             exit 0
           fi
 
-          # Get changed files for the entire PR/branch, not just the latest push.
-          # This workflow currently runs on push events, so compare non-default
-          # branches against their merge base with the default branch. If the
-          # workflow is later run on pull_request events, use the PR base/head.
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            git fetch origin "${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}"
-            DIFF_BASE=$(git merge-base "origin/${GITHUB_BASE_REF}" HEAD)
-            DIFF_HEAD=HEAD
-          else
-            git fetch origin "${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-            DIFF_BASE=$(git merge-base "origin/${DEFAULT_BRANCH}" HEAD)
-            DIFF_HEAD=HEAD
-          fi
+          CHANGED_FILES=$(mktemp)
+          trap 'rm -f -- "$CHANGED_FILES"' EXIT
+          if [[ "$FORK_CI" == true ]]; then
+            # Master checks the whole push. Topic pushes check the whole branch.
+            DIFF_BASE=
+            if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+              if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
+                DIFF_BASE="$PUSH_BEFORE"
+              fi
+            elif [[ "$GITHUB_REF" == refs/heads/* ]] && git fetch origin "$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"; then
+              DIFF_BASE=$(git merge-base --all "origin/$DEFAULT_BRANCH" HEAD) || DIFF_BASE=
+            fi
 
-          CHANGED_FILES=$(git diff --name-only "$DIFF_BASE" "$DIFF_HEAD")
+            # Treat moves as deletion plus addition. NUL separates exact paths.
+            if [[ ! "$DIFF_BASE" =~ ^[0-9a-f]{40}$ ]] ||
+               ! git diff --name-only --no-renames -z "$DIFF_BASE" HEAD -- > "$CHANGED_FILES" ||
+               [[ ! -s "$CHANGED_FILES" ]]; then
+              echo "No complete nonempty diff. Running standard checks."
+              run_standard_checks
+              exit 0
+            fi
+            PATH_DELIMITER=''
+          else
+            # Preserve the upstream branch comparison and path routing.
+            BASE_BRANCH="$DEFAULT_BRANCH"
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+              BASE_BRANCH="$GITHUB_BASE_REF"
+            fi
+            git fetch origin "$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
+            DIFF_BASE=$(git merge-base "origin/$BASE_BRANCH" HEAD)
+            git diff --name-only "$DIFF_BASE" HEAD -- > "$CHANGED_FILES"
+            PATH_DELIMITER=$'\n'
+          fi
 
           # Check whether all changed files are in packages/ui/, and whether
           # anything that can affect the UI changed.
@@ -79,7 +110,25 @@ jobs:
           ANDROID_CHANGED="false"
           RAID_CHANGED="false"
           WALLPAPERS_CHANGED="false"
-          while IFS= read -r file; do
+          DOCS_ONLY="$FORK_CI"
+          while IFS= read -r -d "$PATH_DELIMITER" file; do
+            printf 'Changed file: %q\n' "$file"
+            if [[ "$FORK_CI" == true ]]; then
+              case "$file" in
+                AGENTS.md|CONTRIBUTING.md|README.md)
+                  continue
+                  ;;
+                packages/ui/*|packages/umbreld/*|packages/os/*|clients/apple/*|clients/android/*|clients/windows/*|containers/*|releases/*|scripts/*|.github/workflows/ci.yml)
+                  DOCS_ONLY=false
+                  ;;
+                *)
+                  echo "Unclassified path. Running standard checks."
+                  run_standard_checks
+                  exit 0
+                  ;;
+              esac
+            fi
+
             if [[ -n "$file" && ! "$file" =~ ^packages/ui/ ]]; then
               UI_ONLY="false"
             fi
@@ -91,14 +140,17 @@ jobs:
             esac
 
             case "$file" in
-              clients/apple/*|.github/workflows/ci.yml)
+              clients/apple/*)
                 APPLE_CHANGED="true"
                 ;;
-            esac
-
-            case "$file" in
-              clients/android/*|.github/workflows/ci.yml)
+              clients/android/*)
                 ANDROID_CHANGED="true"
+                ;;
+              .github/workflows/ci.yml)
+                if [[ "$FORK_CI" == false ]]; then
+                  APPLE_CHANGED="true"
+                  ANDROID_CHANGED="true"
+                fi
                 ;;
             esac
 
@@ -116,27 +168,31 @@ jobs:
                 WALLPAPERS_CHANGED="true"
                 ;;
             esac
-          done <<< "$CHANGED_FILES"
+          done < "$CHANGED_FILES"
 
-          if [[ -z "$CHANGED_FILES" ]]; then
+          if [[ ! -s "$CHANGED_FILES" ]]; then
             UI_ONLY="false"
             RAID_CHANGED="true"
           fi
+          if [[ "$DOCS_ONLY" == true ]]; then
+            UI_ONLY="false"
+          fi
 
-          echo "Changed files:"
-          echo "$CHANGED_FILES"
           echo "UI only: $UI_ONLY"
           echo "UI changed: $UI_CHANGED"
           echo "Apple changed: $APPLE_CHANGED"
           echo "Android changed: $ANDROID_CHANGED"
           echo "RAID changed: $RAID_CHANGED"
           echo "Wallpapers changed: $WALLPAPERS_CHANGED"
-          echo "ui-only=$UI_ONLY" >> $GITHUB_OUTPUT
-          echo "ui-changed=$UI_CHANGED" >> $GITHUB_OUTPUT
-          echo "apple-changed=$APPLE_CHANGED" >> $GITHUB_OUTPUT
-          echo "android-changed=$ANDROID_CHANGED" >> $GITHUB_OUTPUT
-          echo "raid-changed=$RAID_CHANGED" >> $GITHUB_OUTPUT
-          echo "wallpapers-changed=$WALLPAPERS_CHANGED" >> $GITHUB_OUTPUT
+          cat >> "$GITHUB_OUTPUT" <<OUTPUTS
+          ui-only=$UI_ONLY
+          docs-only=$DOCS_ONLY
+          ui-changed=$UI_CHANGED
+          apple-changed=$APPLE_CHANGED
+          android-changed=$ANDROID_CHANGED
+          raid-changed=$RAID_CHANGED
+          wallpapers-changed=$WALLPAPERS_CHANGED
+          OUTPUTS
       # The Pi VM tests boot the production Pi image in an emulated Raspberry
       # Pi 4. Emulation is TCG-only (no hardware acceleration exists for the
       # raspi4b machine) so they're the slowest jobs in CI and only run on
@@ -151,6 +207,7 @@ jobs:
       # push events, so after labelling an already-pushed PR use "Re-run all
       # jobs" (the label is read live from the API, not the event payload).
       - id: pi
+        if: github.repository == 'getumbrel/umbrel'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -177,6 +234,7 @@ jobs:
       # those paths, such as changes to reboot or startup handling. As with
       # "pi-tests", after labelling an already-pushed PR use "Re-run all jobs".
       - id: raid
+        if: github.repository == 'getumbrel/umbrel'
         env:
           GH_TOKEN: ${{ github.token }}
           RAID_CHANGED: ${{ steps.check.outputs.raid-changed }}
@@ -195,12 +253,12 @@ jobs:
             echo "run-raid-tests=false" >> $GITHUB_OUTPUT
           fi
 
-  # These jobs simply serve as architecture native cache steps to load up the Docker cache for umbrelOS.
+  # These upstream builds seed the OS matrices. The fork qualifies amd64 on its independent stand.
   # We must cache to unique scopes per architecture otherwise only one of the architectures gets cached.
   umbrelos-amd64-cache:
     name: Build umbrelOS amd64
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true'
+    if: github.repository == 'getumbrel/umbrel' && needs.detect-changes.outputs.ui-only != 'true'
     runs-on: ubicloud-standard-4-ubuntu-2404
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -219,7 +277,7 @@ jobs:
   umbrelos-arm64-cache:
     name: Build umbrelOS arm64
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true'
+    if: github.repository == 'getumbrel/umbrel' && needs.detect-changes.outputs.ui-only != 'true'
     runs-on: ubicloud-standard-4-arm-ubuntu-2404
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -238,7 +296,7 @@ jobs:
   umbrelos-pi-cache:
     name: Build umbrelOS Pi
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true'
+    if: github.repository == 'getumbrel/umbrel' && needs.detect-changes.outputs.ui-only != 'true'
     runs-on: ubicloud-standard-4-arm-ubuntu-2404
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -460,7 +518,7 @@ jobs:
   discover-vm-tests:
     name: Discover VM tests
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true'
+    if: github.repository == 'getumbrel/umbrel' && needs.detect-changes.outputs.ui-only != 'true'
     runs-on: ubuntu-24.04
     outputs:
       tests: ${{ steps.find.outputs.tests }}
@@ -513,7 +571,7 @@ jobs:
   discover-pi-vm-tests:
     name: Discover Pi VM tests
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true' && needs.detect-changes.outputs.run-pi-tests == 'true'
+    if: github.repository == 'getumbrel/umbrel' && needs.detect-changes.outputs.ui-only != 'true' && needs.detect-changes.outputs.run-pi-tests == 'true'
     runs-on: ubuntu-24.04
     outputs:
       tests: ${{ steps.find.outputs.tests }}
@@ -725,7 +783,7 @@ jobs:
   discover-integration-tests:
     name: Discover integration tests
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true'
+    if: github.repository == 'getumbrel/umbrel' && needs.detect-changes.outputs.ui-only != 'true'
     runs-on: ubuntu-24.04
     outputs:
       tests: ${{ steps.find.outputs.tests }}
@@ -796,7 +854,7 @@ jobs:
   umbreld:
     name: umbreld checks
     needs: detect-changes
-    if: needs.detect-changes.outputs.ui-only != 'true' || needs.detect-changes.outputs.wallpapers-changed == 'true'
+    if: needs.detect-changes.outputs.docs-only != 'true' && (needs.detect-changes.outputs.ui-only != 'true' || needs.detect-changes.outputs.wallpapers-changed == 'true')
     runs-on: ubuntu-24.04
     defaults:
       run:
