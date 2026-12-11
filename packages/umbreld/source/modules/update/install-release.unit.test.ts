@@ -7,8 +7,14 @@ import path from 'node:path'
 import fse from 'fs-extra'
 import {afterAll, beforeAll, beforeEach, describe, expect, test, vi} from 'vitest'
 
-import {getArch, installRelease, type InstallStatus} from './install-release.ts'
-import {ReleaseVerificationError, UpdateError, parseReleaseManifest, type ReleaseFile} from './release-signing.ts'
+import {getArch, installRelease, installVerifiedLocalBundle, type InstallStatus} from './install-release.ts'
+import {
+	ReleaseVerificationError,
+	UpdateError,
+	findUpdateBundle,
+	parseReleaseManifest,
+	type ReleaseFile,
+} from './release-signing.ts'
 import {createManifest} from '../test-utilities/release-signing.ts'
 
 vi.mock('../system/system.ts', () => ({detectDevice: vi.fn(async () => ({deviceId: 'umbrel-home'}))}))
@@ -32,7 +38,7 @@ beforeAll(async () => {
 		[
 			'#!/usr/bin/env bash',
 			'if [[ "$1" == system ]]; then printf \'{"boot":{"bootFlow":"%s"}}\\n\' "$BOOT_FLOW"; exit; fi',
-			`printf '%s\\n' "$@" > "${directory}/installed"`,
+			`printf '%s\\n' "$@" >> "${directory}/installed"`,
 			'echo \'{"event":"UpdateProgress","progress":50}\'',
 		].join('\n'),
 		{mode: 0o755},
@@ -98,6 +104,69 @@ const updateScript = (script: string, details: Partial<ReleaseFile> = {}): Relea
 })
 
 const script = (...lines: string[]) => ['#!/usr/bin/env bash', 'set -euo pipefail', ...lines, ''].join('\n')
+
+describe('installVerifiedLocalBundle()', () => {
+	const name = 'native.update'
+	// Larger than one stream chunk, with a different final byte in the competing bundle.
+	const expected = Buffer.alloc(256 * 1024, 1)
+	const competing = Buffer.from(expected)
+	competing[competing.length - 1] = 2
+	const release = parseReleaseManifest(
+		createManifest('2.1.0', {
+			files: {
+				[name]: bundle('01', {sha256: crypto.createHash('sha256').update(expected).digest('hex')}),
+				'other.update': bundle('02', {sha256: crypto.createHash('sha256').update(competing).digest('hex')}),
+			},
+		}),
+	)
+	const selected = findUpdateBundle(release, {bootFlow: 'grub', arch})!
+	let spool: string
+	let file: string
+
+	beforeEach(async () => {
+		spool = await fse.mkdtemp(path.join(await fse.realpath(directory), 'bundle-'))
+		file = path.join(spool, name)
+	})
+
+	test('passes the matching file to Rugix once with the hash from the same signed entry', async () => {
+		await fse.writeFile(file, expected, {mode: 0o600})
+		await installVerifiedLocalBundle(spool, selected)
+		expect(await installed()).toEqual(['update', 'install', '--reboot', 'set', '--bundle-hash', bundleHash('01'), file])
+	})
+
+	test.each([
+		['the competing entry with the same length', competing],
+		['a truncated prefix of the expected file', expected.subarray(0, -1)],
+	])('makes no installer call for %s', async (_name, contents) => {
+		await fse.writeFile(file, contents, {mode: 0o600})
+		await expect(installVerifiedLocalBundle(spool, selected)).rejects.toThrow(ReleaseVerificationError)
+		expect(await installed()).toBeUndefined()
+	})
+
+	test('makes no installer call when the file cannot be opened', async () => {
+		await expect(installVerifiedLocalBundle(spool, selected)).rejects.toMatchObject({code: 'ENOENT'})
+		expect(await installed()).toBeUndefined()
+	})
+
+	test('rejects a symbolic link even when it points to matching bytes', async () => {
+		const target = path.join(spool, 'target.update')
+		await fse.writeFile(target, expected, {mode: 0o600})
+		await fse.symlink(target, file)
+		await expect(installVerifiedLocalBundle(spool, selected)).rejects.toMatchObject({code: 'ELOOP'})
+		expect(await installed()).toBeUndefined()
+	})
+
+	test('rejects a spool reached through an unprotected parent', async () => {
+		const publicDirectory = path.join(spool, 'public')
+		const nestedSpool = path.join(publicDirectory, 'private')
+		await fse.mkdir(publicDirectory)
+		await fse.chmod(publicDirectory, 0o777)
+		await fse.mkdir(nestedSpool, {mode: 0o700})
+		await fse.writeFile(path.join(nestedSpool, name), expected, {mode: 0o600})
+		await expect(installVerifiedLocalBundle(nestedSpool, selected)).rejects.toThrow('not protected')
+		expect(await installed()).toBeUndefined()
+	})
+})
 
 describe('getArch()', () => {
 	test.each([

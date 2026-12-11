@@ -675,7 +675,7 @@ export function findUpdateBundle(release: ReleaseManifest, device: {bootFlow?: s
 	const found = Object.entries(release.files).find(
 		([, file]) => file.bundle && file.bootFlow === device.bootFlow && file.arch === device.arch,
 	)
-	return found && {name: found[0], bundleHash: found[1].bundle!}
+	return found && {name: found[0], sha256: found[1].sha256, bundleHash: found[1].bundle!}
 }
 
 // The update script a device runs to install a release, if it has one: the first one in the manifest
