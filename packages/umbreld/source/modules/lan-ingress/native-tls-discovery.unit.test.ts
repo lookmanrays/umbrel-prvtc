@@ -113,7 +113,7 @@ describe('native TLS installed-app discovery', () => {
 	test('keeps native TLS off by default and reserves published ports for hidden-listener allocation', async () => {
 		await writeApp()
 		const candidates = await ingress.getAppIngressCandidates(reservedHostnames)
-		expect(candidates.routes).toEqual([{id: 'native-app', publicPort: 32400}])
+		expect(candidates.routes).toEqual([{id: 'native-app', publicPort: 32400, torOnly: false, nativeTls: undefined}])
 		expect(candidates.reservedPorts).toEqual(expect.arrayContaining([32400, 23000]))
 		const routes = await ingress.getAppRoutes(reservedHostnames)
 		expect(routes).toHaveLength(1)
