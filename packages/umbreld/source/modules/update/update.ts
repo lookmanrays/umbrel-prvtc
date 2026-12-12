@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
 import {readFileSync} from 'node:fs'
-import path from 'node:path'
 
 import semver from 'semver'
-import {z} from 'zod'
 
 import type Umbreld from '../../index.ts'
 import type {ProgressStatus} from '../apps/schema.ts'
@@ -12,7 +10,6 @@ import SigningKeys from './signing-keys.ts'
 import {getDevice, installRelease} from './install-release.ts'
 import {
 	ReleaseVerificationError,
-	ROOT_PUBLIC_KEY,
 	UpdateError,
 	findUpdateBundle,
 	findUpdateScript,
@@ -25,42 +22,13 @@ import {
 	selectReleaseNotes,
 	verifyRelease,
 } from './release-signing.ts'
+import {FORK_SIGNING_KEYS_FILENAME, UPDATE_CONFIG_PATH, installedUpdateConfig} from './update-config.ts'
 
 export type ReleaseChannel = 'stable' | 'beta'
 
 const manifestHash = (manifest: string) => crypto.createHash('sha256').update(manifest).digest('hex')
 
 const idleStatus: ProgressStatus = {running: false, progress: 0, description: '', error: false}
-
-const httpsUrl = z
-	.string()
-	.url()
-	.refine((value) => {
-		const url = URL.parse(value)
-		return url?.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash
-	})
-const installedUpdateConfig = z
-	.object({
-		updateServerUrl: httpsUrl,
-		testingUpdateServerUrl: httpsUrl.optional(),
-		releaseRepository: z
-			.string()
-			.regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/)
-			.refine((value) => {
-				return value.toLowerCase() !== 'getumbrel/umbrel' && !/\/\.{1,2}$/.test(value)
-			}),
-		signingKeys: z
-			.object({
-				rootPublicKey: z
-					.string()
-					.regex(/^0[23][a-f0-9]{64}$/)
-					.refine((key) => key !== ROOT_PUBLIC_KEY),
-				signingKeysUrls: z.array(httpsUrl).min(1),
-				bundledSigningKeysPath: z.string().refine(path.isAbsolute),
-			})
-			.strict(),
-	})
-	.strict()
 
 // umbrelOS updates. The update server only tells a device where the latest release is: what it shows the
 // user and what it installs come from the release's signed manifest and release notes, and Rugix checks the
@@ -91,13 +59,13 @@ export default class Update {
 			return
 		}
 		try {
-			const config = installedUpdateConfig.parse(JSON.parse(readFileSync('/etc/umbrel/update.json', 'utf8')))
+			const config = installedUpdateConfig.parse(JSON.parse(readFileSync(UPDATE_CONFIG_PATH, 'utf8')))
 			this.#updateServerUrl = config.updateServerUrl
 			this.#testingUpdateServerUrl = config.testingUpdateServerUrl
 			this.#releaseRepository = config.releaseRepository
 			this.#signingKeys = new SigningKeys(umbreld, {
 				...config.signingKeys,
-				savedSigningKeysFilename: 'privatica-signing-keys.txt',
+				savedSigningKeysFilename: FORK_SIGNING_KEYS_FILENAME,
 				followSigningKeysRedirects: false,
 			})
 		} catch {
