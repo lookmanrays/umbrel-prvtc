@@ -9,10 +9,12 @@ import {
 	RELEASE_NOTES_SIGNATURE_FILE,
 	ReleaseVerificationError,
 	UpdateError,
+	isCanonicalForkReleaseVersion,
+	readBody,
 	readReleaseSignatures,
 	readText,
 	releaseFileUrl,
-	verifyRelease,
+	verifyForkRelease,
 	type ReleaseManifest,
 } from './release-signing.ts'
 
@@ -69,11 +71,23 @@ function pointerUrl(value: string, repository: string) {
 function releaseReference(value: string, repository: string) {
 	const url = httpsUrl(value, 'https://github.com')
 	const prefix = `/${repository}/releases/download/`
-	const tag = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length).replace(/\/$/, '') : ''
-	if (!tag || semver.valid(tag) !== tag) {
+	const tagSegment = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length).replace(/\/$/, '') : ''
+	// Canonicalize only the SemVer build separator inside the exact tag segment.
+	const tag = tagSegment.replace(/%2b/gi, '+')
+	if (!isCanonicalForkReleaseVersion(tag)) {
 		throw new UpdateError('The fork release URL must identify a version in the configured repository')
 	}
-	return {tag, directory: `${url.origin}${prefix}${tag}/`}
+	const encodedTag = encodeURIComponent(tag)
+	return {tag, encodedTag, directory: `${url.origin}${prefix}${encodedTag}/`}
+}
+
+function matchesReleaseAsset(url: string, repository: string, directory: string, name: string) {
+	if (!url.endsWith(`/${name}`)) return false
+	try {
+		return releaseReference(url.slice(0, -name.length), repository).directory === directory
+	} catch {
+		return false
+	}
 }
 
 // Verify the fields the stock manifest parser deliberately leaves uninterpreted.
@@ -119,7 +133,7 @@ function signedArtifact(manifest: string, release: ReleaseManifest, channel: 'st
 			(kind !== 'stock' && kind !== 'fork') ||
 			extraSource.length ||
 			!sourceVersion ||
-			semver.valid(sourceVersion) !== sourceVersion ||
+			!isCanonicalForkReleaseVersion(sourceVersion) ||
 			!sourceBuild ||
 			!buildId.test(sourceBuild)
 		)
@@ -165,7 +179,7 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 	if (platform !== 'umbrelOS' || arch !== 'amd64' || bootFlow !== 'grub') {
 		throw new UpdateError('Fork release discovery does not support this platform')
 	}
-	if (semver.valid(version) !== version)
+	if (!isCanonicalForkReleaseVersion(version))
 		throw new UpdateError('The running fork source version could not be established')
 	const stable = pointerUrl(pointers.stable, repository)
 	const testing = pointers.testing === undefined ? undefined : pointerUrl(pointers.testing, repository)
@@ -174,7 +188,7 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 	if (!pointer) throw new UpdateError('The selected fork channel has no configured pointer')
 	const trust = await readForkTrustSnapshot(profileDirectory)
 
-	async function getText(url: string, optional = false) {
+	async function getResource(url: string, optional = false) {
 		// A future configured delivery path must explicitly qualify any redirect target.
 		const response = await fetch(url, {
 			headers: {'User-Agent': `umbrelOS ${version}`},
@@ -184,9 +198,15 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 		if (response.redirected || (response.url && response.url !== url)) {
 			throw new UpdateError('The fork delivery location could not be established')
 		}
-		if (optional && response.status === 404) return undefined
-		if (!response.ok) throw new UpdateError('The fork delivery location could not be established')
-		return readText(response)
+		if (!response.ok && !(optional && response.status === 404)) {
+			throw new UpdateError('The fork delivery location could not be established')
+		}
+		return response
+	}
+
+	async function getText(url: string, optional = false) {
+		const response = await getResource(url, optional)
+		return response.status === 404 ? undefined : readText(response)
 	}
 
 	let releaseUrl = explicitUrl
@@ -196,21 +216,25 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 		if (!result.success) throw new UpdateError('The fork feed has no valid release reference')
 		releaseUrl = result.data.releaseUrl
 	}
-	const {tag, directory} = releaseReference(releaseUrl, repository)
-	const metadataUrl = `https://api.github.com/repos/${repository}/releases/tags/${tag}`
+	const {tag, encodedTag, directory} = releaseReference(releaseUrl, repository)
+	const metadataUrl = `https://api.github.com/repos/${repository}/releases/tags/${encodedTag}`
 	const metadata = releaseMetadata.safeParse(JSON.parse((await getText(metadataUrl)) ?? ''))
 	if (!metadata.success || metadata.data.tag_name !== tag) {
 		throw new UpdateError('The fork release immutability could not be established')
 	}
 
 	const [manifest, signature, releaseNotes, notesSignature] = await Promise.all([
-		getText(releaseFileUrl(directory, MANIFEST_FILE)),
+		getResource(releaseFileUrl(directory, MANIFEST_FILE)).then((response) => readBody(response)),
 		getText(releaseFileUrl(directory, MANIFEST_SIGNATURE_FILE)),
 		getText(releaseFileUrl(directory, RELEASE_NOTES_FILE), true),
 		getText(releaseFileUrl(directory, RELEASE_NOTES_SIGNATURE_FILE), true),
 	])
-	if (!manifest || !signature) throw new ReleaseVerificationError('The fork release is missing signed metadata')
-	const release = await verifyRelease({
+	if (!manifest.length || !signature) throw new ReleaseVerificationError('The fork release is missing signed metadata')
+	const {
+		release,
+		manifest: manifestText,
+		manifestHash,
+	} = await verifyForkRelease({
 		...trust,
 		manifest,
 		manifestSignatures: readReleaseSignatures(signature),
@@ -218,17 +242,17 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 		releaseNotesSignatures: notesSignature ? readReleaseSignatures(notesSignature) : undefined,
 	})
 	if (release.version !== tag) throw new ReleaseVerificationError('The signed fork version does not match its tag')
-	const artifact = signedArtifact(manifest, release, channel, version)
+	const artifact = signedArtifact(manifestText, release, channel, version)
 	if (!artifact || !semver.gt(release.version, version)) return undefined
 
 	const [asset, ...duplicates] = metadata.data.assets.filter(({name}) => name === artifact.name)
 	if (
 		!asset ||
 		duplicates.length ||
-		asset.browser_download_url !== releaseFileUrl(directory, artifact.name) ||
+		!matchesReleaseAsset(asset.browser_download_url, repository, directory, artifact.name) ||
 		asset.size !== artifact.bytes ||
 		asset.digest !== `sha256:${artifact.sha256}`
 	)
 		throw new ReleaseVerificationError('The immutable fork asset does not match the signed release')
-	return {releaseUrl: directory, manifest, release}
+	return {release, manifestHash}
 }

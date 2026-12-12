@@ -241,7 +241,7 @@ export default class Update {
 			name: release.name,
 			releaseNotes: selectReleaseNotes(release.releaseNotes, this.#umbreld.version),
 			// Given back to install, so it only installs this release
-			manifestHash: manifestHash(found.manifest),
+			manifestHash: 'manifestHash' in found ? found.manifestHash : manifestHash(found.manifest),
 		}
 	}
 

@@ -152,9 +152,16 @@ export async function signMessage(message: string, {signingKeysList, signers, ro
 // notes with its version
 export async function signRelease(
 	manifest: string,
-	{releaseNotes = '', ...options}: SignOptions & {releaseNotes?: string},
+	{
+		releaseNotes = '',
+		allowBuildMetadata = false,
+		...options
+	}: SignOptions & {
+		releaseNotes?: string
+		allowBuildMetadata?: boolean
+	},
 ) {
-	const {version} = parseReleaseManifest(manifest)
+	const {version} = parseReleaseManifest(manifest, {allowBuildMetadata})
 	const [manifestSignature, releaseNotesSignature] = await Promise.all([
 		signMessage(manifest.trim(), options),
 		signMessage(createReleaseNotesMessage(version, releaseNotes), options),

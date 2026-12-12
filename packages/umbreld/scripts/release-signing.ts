@@ -41,6 +41,7 @@ import {
 	releaseFileUrl,
 	verifyBitcoinMessage,
 	verifyRelease,
+	verifyForkRelease,
 	verifySignerSignature,
 	verifySigningKeysList,
 	type ReleaseSignature,
@@ -481,13 +482,19 @@ export async function readRelease(
 	directory: string,
 	{releaseNotes}: {releaseNotes?: string} = {},
 ): Promise<ReleaseFiles> {
-	const [manifest, notes, ...signatureFiles] = await Promise.all([
+	const [manifest, metadata] = await Promise.all([
 		read(releaseFile(directory, MANIFEST_FILE)),
+		readReleaseMetadata(directory, releaseNotes),
+	])
+	return {manifest, ...metadata}
+}
+
+async function readReleaseMetadata(directory: string, releaseNotes?: string) {
+	const [notes, ...signatureFiles] = await Promise.all([
 		releaseNotes ? read(releaseNotes) : readIfExists(releaseFile(directory, RELEASE_NOTES_FILE)),
 		...SIGNATURE_FILES.map((file) => readIfExists(releaseFile(directory, file))),
 	])
 	return {
-		manifest,
 		releaseNotes: notes,
 		signatureFiles: Object.fromEntries(SIGNATURE_FILES.map((file, index) => [file, signatureFiles[index]])),
 	}
@@ -523,11 +530,14 @@ async function verifySignedRelease(files: ReleaseFiles) {
 	}
 }
 
-async function verifyForkRelease(directory: string, profileDirectory: string) {
+async function inspectForkRelease(directory: string, profileDirectory: string) {
 	const {forkSigningPolicy, signingKeys} = await readForkTrustSnapshot(profileDirectory)
-	const {manifest, releaseNotes, signatureFiles} = await readRelease(directory)
+	const [manifest, {releaseNotes, signatureFiles}] = await Promise.all([
+		fs.readFile(path.join(directory, MANIFEST_FILE)),
+		readReleaseMetadata(directory),
+	])
 	const notesSignatureFile = signatureFiles[RELEASE_NOTES_SIGNATURE_FILE]
-	const release = await verifyRelease({
+	const {release} = await verifyForkRelease({
 		manifest,
 		manifestSignatures: readReleaseSignatures(signatureFiles[MANIFEST_SIGNATURE_FILE] ?? ''),
 		releaseNotes,
@@ -818,7 +828,7 @@ async function verify(
 	}
 	const directory = releaseDirectory(inspectFork ? path.resolve(source) : source)
 	const release = inspectFork
-		? await verifyForkRelease(directory, forkProfile)
+		? await inspectForkRelease(directory, forkProfile)
 		: await verifySignedRelease(await readRelease(directory, {releaseNotes}))
 	if (inspectFork) console.log('Verified against the saved fork policy snapshot for inspection only')
 	if (release.signedByRootKey) {

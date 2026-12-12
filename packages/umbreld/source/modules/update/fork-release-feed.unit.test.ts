@@ -45,8 +45,10 @@ const stableVersion = '2.1.1'
 const testVersion = '2.1.1-rc.1'
 const artifact = 'umbrelos-amd64.update'
 const digest = 'ef'.repeat(32)
-const assetDirectory = (version: string) => `https://github.com/${repository}/releases/download/${version}/`
-const tagMetadata = (version: string) => `https://api.github.com/repos/${repository}/releases/tags/${version}`
+const assetDirectory = (version: string) =>
+	`https://github.com/${repository}/releases/download/${encodeURIComponent(version)}/`
+const tagMetadata = (version: string) =>
+	`https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(version)}`
 
 const files = new Map<string, () => Response>()
 const serve = (url: string, text: string) => files.set(url, () => new Response(text))
@@ -94,16 +96,18 @@ async function offer(
 		extraLine = '',
 		source = installed,
 		signers = [signer],
+		name,
 	}: {
 		signedChannel?: 'stable' | 'testing'
 		signedVersion?: string
 		extraLine?: string
 		source?: string
 		signers?: (typeof signer)[]
+		name?: string
 	} = {},
 ) {
 	const manifest =
-		createManifest(signedVersion) +
+		createManifest(signedVersion, {name}) +
 		[
 			`Fork-Update: 1 ${signedChannel} amd64-uefi-grub-ab full-boot-system`,
 			`Fork-Build: ${'a'.repeat(40)} fixture-target`,
@@ -116,6 +120,7 @@ async function offer(
 		'\n'
 	const notes = 'Signed release notes'
 	const {manifestSignature, releaseNotesSignature} = await signRelease(manifest, {
+		allowBuildMetadata: true,
 		signingKeysList,
 		signers,
 		releaseNotes: notes,
@@ -127,7 +132,7 @@ async function offer(
 	serve(directory + 'manifest.txt.sig', manifestSignature)
 	serve(directory + 'release-notes.md', notes)
 	serve(directory + 'release-notes.md.sig', releaseNotesSignature)
-	return createHash('sha256').update(manifest).digest('hex')
+	return createHash('sha256').update(Buffer.from(manifest, 'utf8')).digest('hex')
 }
 
 beforeEach(() => {
@@ -276,4 +281,55 @@ test('does not offer an equal version or a candidate without the running source 
 	await offer(stableVersion, 'stable', {source: stableVersion})
 	await expect(updater({}, stableVersion).checkUpdate()).resolves.toMatchObject({available: false})
 	await expect(updater().checkUpdate()).resolves.toMatchObject({available: false})
+})
+
+test.each(['encoded', 'literal'])('preserves signed build identity with the %s tag URL', async (separator) => {
+	const version = '2.1.1+Build.007'
+	const running = '2.1.0-beta.4+Board.A'
+	const name = 'Fixture édition'
+	const digest = await offer(version, 'stable', {source: running, name})
+	if (separator === 'literal') {
+		const releaseUrl = assetDirectory(version).replace('%2B', '+')
+		serve(pointers.stable, JSON.stringify({releaseUrl}))
+		const original = metadata(version)
+		serve(
+			tagMetadata(version),
+			JSON.stringify({...original, assets: [{...original.assets[0], browser_download_url: releaseUrl + artifact}]}),
+		)
+	}
+	await expect(updater({}, running).checkUpdate()).resolves.toMatchObject({
+		available: true,
+		version,
+		name,
+		releaseNotes: 'Signed release notes',
+		manifestHash: digest,
+	})
+	expect(requested()[0]).toContain('version=2.1.0-beta.4%2BBoard.A')
+	expect(requested()[1]).toBe(tagMetadata(version))
+	expect(requested()).toContain(assetDirectory(version) + 'manifest.txt')
+})
+
+test('requires exact source and tag identity even when the builds have equal precedence', async () => {
+	const version = '2.1.1+candidate.002'
+	await offer(version, 'stable', {source: '2.1.0+source.001'})
+	await expect(updater({}, '2.1.0+source.002').checkUpdate()).resolves.toMatchObject({available: false})
+	await offer(version, 'stable', {signedVersion: '2.1.1+different.003'})
+	await expect(updater().checkUpdate()).rejects.toThrow('does not match its tag')
+})
+
+test('does not offer a differently identified build at equal precedence', async () => {
+	const running = '2.1.1+installed.001'
+	await offer('2.1.1+candidate.002', 'stable', {source: running})
+	await expect(updater({}, running).checkUpdate()).resolves.toEqual({
+		available: false,
+		version: running,
+		name: '',
+		releaseNotes: '',
+	})
+})
+
+test('rejects inert malformed UTF-8 before interpreting the manifest', async () => {
+	await offer(stableVersion, 'stable')
+	files.set(assetDirectory(stableVersion) + 'manifest.txt', () => new Response(Uint8Array.of(0xc3)))
+	await expect(updater().checkUpdate()).rejects.toThrow('manifest is not valid UTF-8')
 })
