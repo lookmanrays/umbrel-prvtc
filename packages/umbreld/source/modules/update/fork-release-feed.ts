@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import semver from 'semver'
 import {z} from 'zod'
 
+import {readForkReleaseArtifact} from './fork-release-artifact.ts'
 import {readForkTrustSnapshot} from './fork-trust-profile.ts'
 import {
 	DOWNLOAD_SIZE_LIMIT,
@@ -18,7 +19,6 @@ import {
 	readText,
 	releaseFileUrl,
 	verifyForkRelease,
-	type ReleaseManifest,
 } from './release-signing.ts'
 
 const profileSchema = z
@@ -41,10 +41,6 @@ const releaseMetadata = z.object({
 		z.object({name: z.string(), browser_download_url: z.string(), size: z.number(), digest: z.string().nullish()}),
 	),
 })
-
-const safeAssetName = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
-const buildId = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/
-const supportedLayout = 'amd64-uefi-grub-ab'
 
 function httpsUrl(value: string, origin: string) {
 	const url = URL.parse(value)
@@ -134,84 +130,6 @@ async function downloadReleaseAsset(url: string, size: number, digest: string) {
 		throw new ReleaseVerificationError('The downloaded fork asset does not match its immutable metadata')
 	}
 	return bytes
-}
-
-// Verify the fields the stock manifest parser deliberately leaves uninterpreted.
-// The installed source build, layout and bundle contents still need stage admission.
-function signedArtifact(manifest: string, release: ReleaseManifest, channel: 'stable' | 'testing', version: string) {
-	const invalid = () => new ReleaseVerificationError('The fork release manifest has invalid update metadata')
-	const lines = manifest.split('\n').slice(1, -1)
-	const fields = new Map<string, string[]>()
-	const fileLines: string[][] = []
-	for (const line of lines) {
-		if (/^\s*fork-/i.test(line)) {
-			const match = /^(Fork-Update|Fork-Build|Fork-Artifact|Fork-Source): (\S+(?: \S+)*)$/.exec(line)
-			if (!match) throw invalid()
-			const [, key, value] = match
-			const values = fields.get(key) ?? []
-			values.push(value)
-			fields.set(key, values)
-		} else if (/^\s*file(?=[:\s]|$)/i.test(line)) {
-			const match = /^File: (\S+(?: \S+)*)$/.exec(line)
-			if (!match) throw invalid()
-			fileLines.push(match[1].split(' '))
-		}
-	}
-	const one = (key: string) => {
-		const values = fields.get(key)
-		if (values?.length !== 1) throw invalid()
-		return values[0]
-	}
-	if (
-		one('Fork-Update') !== `1 ${channel} ${supportedLayout} full-boot-system` ||
-		Boolean(semver.prerelease(release.version)) !== (channel === 'testing')
-	)
-		throw new ReleaseVerificationError('The fork release does not match the selected channel and layout')
-
-	const [commit, build, ...extraBuild] = one('Fork-Build').split(' ')
-	if (extraBuild.length || !/^[a-f0-9]{40}$/.test(commit) || !build || !buildId.test(build)) throw invalid()
-
-	const sources = fields.get('Fork-Source') ?? []
-	if (!sources.length || new Set(sources).size !== sources.length) throw invalid()
-	const sourceVersions = sources.map((source) => {
-		const [kind, sourceVersion, sourceBuild, ...extraSource] = source.split(' ')
-		if (
-			(kind !== 'stock' && kind !== 'fork') ||
-			extraSource.length ||
-			!sourceVersion ||
-			!isCanonicalForkReleaseVersion(sourceVersion) ||
-			!sourceBuild ||
-			!buildId.test(sourceBuild)
-		)
-			throw invalid()
-		return sourceVersion
-	})
-
-	const [name, length, ...extraArtifact] = one('Fork-Artifact').split(' ')
-	const bytes = Number(length)
-	const file = release.files[name]
-	if (
-		extraArtifact.length ||
-		!safeAssetName.test(name) ||
-		!/^[1-9]\d*$/.test(length ?? '') ||
-		!Number.isSafeInteger(bytes) ||
-		bytes >= 2 ** 31 ||
-		file?.arch !== 'amd64' ||
-		file.bootFlow !== 'grub' ||
-		!/^sha512-256:[0-9a-f]{64}$/.test(file.bundle ?? '') ||
-		fileLines.length !== Object.keys(release.files).length
-	)
-		throw invalid()
-
-	for (const [filename, ...details] of fileLines) {
-		const listed = release.files[filename]
-		if (!safeAssetName.test(filename) || !listed || listed.type) throw invalid()
-		const expected = [`sha256:${listed.sha256}`]
-		if (filename === name) expected.push(`bundle:${file.bundle}`, 'boot-flow:grub', 'arch:amd64')
-		if (details.length !== expected.length || !expected.every((detail) => details.includes(detail))) throw invalid()
-	}
-	if (!sourceVersions.includes(version)) return undefined
-	return {name, bytes, sha256: file.sha256}
 }
 
 export async function resolveForkRelease(profile: ForkFeedProfile, context: ReleaseContext, explicitUrl?: string) {
@@ -306,8 +224,8 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 		releaseNotesSignatures: notesSignature ? readReleaseSignatures(notesSignature.toString('utf8')) : undefined,
 	})
 	if (release.version !== tag) throw new ReleaseVerificationError('The signed fork version does not match its tag')
-	const artifact = signedArtifact(manifestText, release, channel, version)
-	if (!artifact || !semver.gt(release.version, version)) return undefined
+	const artifact = readForkReleaseArtifact(manifestText, release, channel)
+	if (!artifact.sourceVersions.includes(version) || !semver.gt(release.version, version)) return undefined
 
 	const asset = findAsset(artifact.name)
 	if (!asset || asset.size !== artifact.bytes || asset.digest !== `sha256:${artifact.sha256}`)
