@@ -1,3 +1,4 @@
+import type {FileHandle} from 'node:fs/promises'
 import readline from 'node:readline'
 
 import {$} from 'execa'
@@ -23,10 +24,14 @@ export async function installUpdateBundle(
 	bundle: string,
 	verification: {bundleHash: string} | {insecureSkipVerification: true},
 	onProgress: (progress: number) => void = () => {},
+	operationLock?: FileHandle,
 ) {
 	const verificationFlags =
 		'bundleHash' in verification ? ['--bundle-hash', verification.bundleHash] : ['--insecure-skip-bundle-verification']
-	const process = $({all: true})`rugix-ctrl update install --reboot set ${verificationFlags} ${bundle}`
+	const process = $({
+		all: true,
+		...(operationLock && {stdio: ['ignore', 'pipe', 'pipe', operationLock.fd]}),
+	})`rugix-ctrl update install --reboot set ${verificationFlags} ${bundle}`
 
 	let previousProgress = 0
 	readline.createInterface({input: process.all!}).on('line', (line) => {
