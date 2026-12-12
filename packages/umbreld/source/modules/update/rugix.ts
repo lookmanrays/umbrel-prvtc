@@ -8,8 +8,12 @@ import {ReleaseVerificationError} from './release-signing.ts'
 
 // This device's Rugix boot flow, like grub, which picks the update bundle it installs
 export async function getBootFlow() {
+	return (await readRugixBoot())?.bootFlow
+}
+
+export async function readRugixBoot() {
 	const {stdout} = await $({stderr: 'ignore'})`rugix-ctrl system info --json`
-	return JSON.parse(stdout).boot?.bootFlow as string | undefined
+	return JSON.parse(stdout).boot as {bootFlow?: string; activeGroup?: string; defaultGroup?: string} | undefined
 }
 
 // Install an update bundle, from a URL or a file, to boot from on the next reboot. Rugix checks the
