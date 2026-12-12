@@ -12,7 +12,11 @@ import {detectDevice} from '../system/system.ts'
 import {syncDirectory} from '../utilities/durable-filesystem.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
 import {getBootFlow, installUpdateBundle} from './rugix.ts'
-import {assertVerifiedLocalBundleIdentity, openVerifiedLocalBundle} from './verified-local-bundle.ts'
+import {
+	assertVerifiedLocalBundleIdentity,
+	openVerifiedLocalBundle,
+	type VerifiedLocalBundle,
+} from './verified-local-bundle.ts'
 import {
 	MANIFEST_FILE,
 	ReleaseVerificationError,
@@ -46,17 +50,24 @@ export async function installVerifiedLocalBundle(
 	onProgress?: (progress: number) => void,
 	operationLock?: FileHandle,
 ) {
-	const {bundleHash} = bundle
 	const opened = await openVerifiedLocalBundle(spoolDirectory, bundle)
-	const {file, pathname: bundlePath} = opened
 	try {
-		await file.sync()
-		await syncDirectory(path.dirname(bundlePath))
-		await assertVerifiedLocalBundleIdentity(opened)
-		await installUpdateBundle(bundlePath, {bundleHash}, onProgress, operationLock)
+		await installOpenedLocalBundle(opened, onProgress, operationLock)
 	} finally {
-		await file.close()
+		await opened.file.close()
 	}
+}
+
+// The caller retains the verified descriptor and exclusive spool ownership.
+export async function installOpenedLocalBundle(
+	opened: VerifiedLocalBundle,
+	onProgress?: (progress: number) => void,
+	operationLock?: FileHandle,
+) {
+	await opened.file.sync()
+	await syncDirectory(path.dirname(opened.pathname))
+	await assertVerifiedLocalBundleIdentity(opened)
+	await installUpdateBundle(opened.pathname, {bundleHash: opened.bundleHash}, onProgress, operationLock)
 }
 
 // Install a release on this device, ready to boot into on the next restart. The device installs the

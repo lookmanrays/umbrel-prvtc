@@ -45,20 +45,20 @@ export function readForkReleaseArtifact(
 	const [commit, build, ...extraBuild] = one('Fork-Build').split(' ')
 	if (extraBuild.length || !/^[a-f0-9]{40}$/.test(commit) || !build || !buildId.test(build)) throw invalid()
 
-	const sources = fields.get('Fork-Source') ?? []
-	if (!sources.length || new Set(sources).size !== sources.length) throw invalid()
-	const sourceVersions = sources.map((source) => {
-		const [kind, sourceVersion, sourceBuild, ...extraSource] = source.split(' ')
+	const sourceLines = fields.get('Fork-Source') ?? []
+	if (!sourceLines.length || new Set(sourceLines).size !== sourceLines.length) throw invalid()
+	const sources = sourceLines.map((source) => {
+		const [kind, version, build, ...extraSource] = source.split(' ')
 		if (
 			(kind !== 'stock' && kind !== 'fork') ||
 			extraSource.length ||
-			!sourceVersion ||
-			!isCanonicalForkReleaseVersion(sourceVersion) ||
-			!sourceBuild ||
-			!buildId.test(sourceBuild)
+			!version ||
+			!isCanonicalForkReleaseVersion(version) ||
+			!build ||
+			!buildId.test(build)
 		)
 			throw invalid()
-		return sourceVersion
+		return {kind, version, build}
 	})
 
 	const [name, length, ...extraArtifact] = one('Fork-Artifact').split(' ')
@@ -86,5 +86,5 @@ export function readForkReleaseArtifact(
 		if (filename === name) expected.push(`bundle:${bundleHash}`, 'boot-flow:grub', 'arch:amd64')
 		if (details.length !== expected.length || !expected.every((detail) => details.includes(detail))) throw invalid()
 	}
-	return {name, bytes, sha256: file.sha256, bundleHash, sourceVersions}
+	return {name, bytes, sha256: file.sha256, bundleHash, layout: supportedLayout, sources}
 }

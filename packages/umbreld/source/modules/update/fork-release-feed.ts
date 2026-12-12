@@ -225,7 +225,8 @@ export async function resolveForkRelease(profile: ForkFeedProfile, context: Rele
 	})
 	if (release.version !== tag) throw new ReleaseVerificationError('The signed fork version does not match its tag')
 	const artifact = readForkReleaseArtifact(manifestText, release, channel)
-	if (!artifact.sourceVersions.includes(version) || !semver.gt(release.version, version)) return undefined
+	if (!artifact.sources.some((source) => source.version === version) || !semver.gt(release.version, version))
+		return undefined
 
 	const asset = findAsset(artifact.name)
 	if (!asset || asset.size !== artifact.bytes || asset.digest !== `sha256:${artifact.sha256}`)

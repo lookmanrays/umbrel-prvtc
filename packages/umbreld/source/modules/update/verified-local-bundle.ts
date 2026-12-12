@@ -6,7 +6,9 @@ import {openPrivateUpdateFile} from './private-update-files.ts'
 import {ReleaseVerificationError} from './release-signing.ts'
 
 type OpenBundle = Awaited<ReturnType<typeof openPrivateUpdateFile>>
-type BundleIdentity = {name: string; sha256: string; bytes?: number}
+const verified = Symbol('verified local update bundle')
+export type VerifiedLocalBundle = OpenBundle & {readonly bundleHash: string; readonly [verified]: true}
+type BundleIdentity = {name: string; sha256: string; bytes?: number; bundleHash: string}
 
 export async function assertVerifiedLocalBundleIdentity({stat: original, pathname}: OpenBundle) {
 	const current = await lstat(pathname, {bigint: true})
@@ -22,7 +24,10 @@ export async function assertVerifiedLocalBundleIdentity({stat: original, pathnam
 }
 
 // On success the caller owns the verified descriptor and must close it.
-export async function openVerifiedLocalBundle(spoolDirectory: string, {name, sha256, bytes}: BundleIdentity) {
+export async function openVerifiedLocalBundle(
+	spoolDirectory: string,
+	{name, sha256, bytes, bundleHash}: BundleIdentity,
+): Promise<VerifiedLocalBundle> {
 	if (!/^[A-Za-z0-9._+-]+$/.test(name) || name === '.' || name === '..') {
 		throw new ReleaseVerificationError('The signed update bundle filename is invalid')
 	}
@@ -42,7 +47,7 @@ export async function openVerifiedLocalBundle(spoolDirectory: string, {name, sha
 			throw new ReleaseVerificationError("The update bundle doesn't match the signed release")
 		}
 		await assertVerifiedLocalBundleIdentity(opened)
-		return opened
+		return {...opened, bundleHash, [verified]: true}
 	} catch (error) {
 		await opened.file.close()
 		throw error

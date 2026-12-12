@@ -24,11 +24,12 @@ export function readForkTrustSnapshot(profileDirectory: string) {
 // inputs and the contents of the protected profile directory.
 export type EnrolledForkProfile = Readonly<{directory: string; profileSha256: string}>
 
-export function readEnrolledForkTrustSnapshot(profile: EnrolledForkProfile | undefined) {
+export async function readEnrolledForkTrustSnapshot(profile: EnrolledForkProfile | undefined) {
 	if (!profile || !path.isAbsolute(profile.directory) || !/^[0-9a-f]{64}$/.test(profile.profileSha256)) {
 		throw new UpdateError('The enrolled fork trust profile is unavailable')
 	}
-	return readSnapshot(profile.directory, profile.profileSha256)
+	const {directory, profileSha256} = profile
+	return {...(await readSnapshot(directory, profileSha256)), profileSha256}
 }
 
 async function readSnapshot(profileDirectory: string, enrolledDigest?: string) {
