@@ -24,6 +24,7 @@ import {
 	verifySignerSignature,
 	verifyBitcoinMessage,
 	verifyRelease,
+	verifyForkRelease,
 	verifySigningKeysList,
 	type ReleaseFile,
 	type ReleaseSignature,
@@ -393,6 +394,16 @@ describe('newestSigningKeysList()', () => {
 })
 
 describe('parseReleaseManifest()', () => {
+	test('accepts canonical build identifiers only for fork verification', () => {
+		const version = '2.1.0-rc.1+Build.007'
+		const manifest = createManifest(version)
+		expect(parseReleaseManifest(manifest, {allowBuildMetadata: true}).version).toBe(version)
+		expect(() => parseReleaseManifest(manifest)).toThrow('has an invalid version')
+		expect(() => parseReleaseManifest(createManifest('v2.1.0+Build.007'), {allowBuildMetadata: true})).toThrow(
+			'has an invalid version',
+		)
+	})
+
 	test('parses the version, name, date and files', () => {
 		expect(parseReleaseManifest(createManifest('2.1.0', {name: 'umbrelOS 2.1'}))).toEqual({
 			version: '2.1.0',
@@ -848,14 +859,14 @@ describe('verifyRelease()', () => {
 				notes?: {signatures: ReleaseSignature[]; rootSignatures: string[]}
 			} = {},
 		) =>
-			verifyRelease({
-				manifest: signedManifest,
+			verifyForkRelease({
+				manifest: Buffer.from(signedManifest),
 				manifestSignatures,
 				releaseNotes: signedNotes,
 				releaseNotesSignatures: notes,
 				signingKeys: list,
 				forkSigningPolicy,
-			})
+			}).then(({release}) => release)
 
 		test('uses the approved release signer quorum for the manifest and notes', async () => {
 			const manifest = {signatures: await sign([alice, bob]), rootSignatures: rootSignature(manifestMessage)}

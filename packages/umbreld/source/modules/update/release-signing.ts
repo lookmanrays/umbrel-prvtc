@@ -537,20 +537,41 @@ type ReleaseVerificationKeys = Pick<SigningKeysList, 'keys' | 'requiredSignature
 // release signers can authorize release content.
 export type ForkReleaseSigningPolicy = {rootPublicKey: string}
 
-type ReleaseVerificationInput = {
-	manifest: string
+type ReleaseSignatures = {
 	manifestSignatures: Signatures
 	releaseNotes?: string
 	releaseNotesSignatures?: Signatures
-} & (
-	| {signingKeys: ReleaseVerificationKeys; forkSigningPolicy?: undefined}
-	| {signingKeys: SigningKeysList; forkSigningPolicy: ForkReleaseSigningPolicy}
-)
+}
+type StockTrust = {signingKeys: ReleaseVerificationKeys; forkSigningPolicy?: undefined}
+type ForkTrust = {signingKeys: SigningKeysList; forkSigningPolicy: ForkReleaseSigningPolicy}
+
+function decodeForkManifest(bytes: Uint8Array) {
+	try {
+		// Keep any BOM for the manifest grammar to reject.
+		return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
+	} catch (cause) {
+		throw new ReleaseVerificationError('The fork release manifest is not valid UTF-8', {cause})
+	}
+}
+
+export function verifyRelease(input: ReleaseSignatures & StockTrust & {manifest: string}) {
+	return verifyReleaseWithPolicy(input)
+}
+
+export async function verifyForkRelease(input: ReleaseSignatures & ForkTrust & {manifest: Uint8Array}) {
+	const manifest = decodeForkManifest(input.manifest)
+	const manifestHash = sha256(input.manifest).toString('hex')
+	const release = await verifyReleaseWithPolicy({...input, manifest}, manifestHash)
+	return {release, manifest, manifestHash}
+}
 
 // Check a release's manifest is signed, and that the list hasn't revoked it, then its release notes. Returns
 // the release, the keys that signed it, and its release notes if they're signed for it, or otherwise none
 // and why, since a release installs without its notes.
-export async function verifyRelease(input: ReleaseVerificationInput) {
+async function verifyReleaseWithPolicy(
+	input: ReleaseSignatures & (StockTrust | ForkTrust) & {manifest: string},
+	forkManifestHash?: string,
+) {
 	const {manifest, manifestSignatures, releaseNotes, releaseNotesSignatures, signingKeys, forkSigningPolicy} = input
 	// Signatures don't cover whitespace at the ends, since wallets can trim it, so a manifest has to be
 	// exactly its signed text and the newline it ends with. Anything else there would change what the device
@@ -581,8 +602,8 @@ export async function verifyRelease(input: ReleaseVerificationInput) {
 		allowRootSignature,
 	)
 	// Only once it's verified, so errors don't repeat unsigned text
-	const release = parseReleaseManifest(manifest)
-	const hash = sha256(manifest).toString('hex')
+	const release = parseReleaseManifest(manifest, {allowBuildMetadata: forkSigningPolicy !== undefined})
+	const hash = forkManifestHash ?? sha256(manifest).toString('hex')
 	const isRevoked = (revoked: RevokedRelease) => revoked.manifest === hash
 	// Previously recorded revocations can only narrow the current list's eligibility.
 	if (
@@ -610,6 +631,14 @@ export async function verifyRelease(input: ReleaseVerificationInput) {
 	return {...release, releaseNotes: notes, releaseNotesError, signers, signedByRootKey}
 }
 
+// node-semver keeps build identifiers separate from the version used for precedence.
+export function isCanonicalForkReleaseVersion(version: string) {
+	const parsed = semver.parse(version)
+	if (!parsed) return false
+	const build = parsed.build.length ? `+${parsed.build.join('.')}` : ''
+	return version === parsed.version + build
+}
+
 // Parse a release manifest. It pins every file in the release by its SHA-256, and each update bundle
 // also by its Rugix bundle hash, which `rugix-ctrl update install --bundle-hash` checks as the bundle
 // streams in, and the boot flow and architecture of the devices it's for. A file can be the release's
@@ -625,7 +654,10 @@ export async function verifyRelease(input: ReleaseVerificationInput) {
 // File: umbrelos-amd64.img.xz sha256:<hex>
 // File: umbrelos-amd64.update sha256:<hex> bundle:sha512-256:<hex> boot-flow:grub arch:amd64
 // File: update.sh sha256:<hex> type:update-script
-export function parseReleaseManifest(text: string): ReleaseManifest {
+export function parseReleaseManifest(
+	text: string,
+	{allowBuildMetadata = false}: {allowBuildMetadata?: boolean} = {},
+): ReleaseManifest {
 	const fail = (message: string) => new ReleaseVerificationError(`The release manifest ${message}`)
 
 	const [header, ...fieldLines] = text.split('\n')
@@ -633,7 +665,9 @@ export function parseReleaseManifest(text: string): ReleaseManifest {
 	const fields = parseFields(fieldLines, fail)
 
 	const version = fields.one('Version')
-	if (semver.valid(version) !== version) throw fail('has an invalid version')
+	if (allowBuildMetadata ? !isCanonicalForkReleaseVersion(version) : semver.valid(version) !== version) {
+		throw fail('has an invalid version')
+	}
 
 	const name = fields.one('Name')
 	if (!/^\S/.test(name)) throw fail('has an invalid name')

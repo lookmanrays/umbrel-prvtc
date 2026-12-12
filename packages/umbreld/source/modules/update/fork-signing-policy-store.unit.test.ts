@@ -14,7 +14,7 @@ import {
 } from '../test-utilities/release-signing.ts'
 import {writeFileDurably} from '../utilities/durable-filesystem.ts'
 import {ForkSigningPolicyStore} from './fork-signing-policy-store.ts'
-import {formatManifestMessage, verifyRelease} from './release-signing.ts'
+import {formatManifestMessage, verifyForkRelease} from './release-signing.ts'
 
 vi.mock('../utilities/durable-filesystem.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../utilities/durable-filesystem.ts')>()
@@ -92,8 +92,8 @@ describe.skipIf(process.platform !== 'linux')('ForkSigningPolicyStore', () => {
 			expect.arrayContaining([{manifest: revokedManifest}, {manifest: additionalRevocation}]),
 		)
 		await expect(
-			verifyRelease({
-				manifest,
+			verifyForkRelease({
+				manifest: Buffer.from(manifest),
 				manifestSignatures: {
 					signatures: [{name: signer.name, signature: signerSign(formatManifestMessage(manifest), signer)}],
 					rootSignatures: [],

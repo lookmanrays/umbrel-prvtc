@@ -103,8 +103,10 @@ describe.skipIf(process.platform !== 'linux')('release-signing verify with a for
 		signingKeysList = policyList,
 		signers = [signer],
 		rootKey,
-	}: {signingKeysList?: string; signers?: SignerKey[]; rootKey?: typeof root} = {}) => {
-		const {manifestSignature, releaseNotesSignature} = await signRelease(manifest, {
+		manifestText = manifest,
+	}: {signingKeysList?: string; signers?: SignerKey[]; rootKey?: typeof root; manifestText?: string} = {}) => {
+		const {manifestSignature, releaseNotesSignature} = await signRelease(manifestText, {
+			allowBuildMetadata: true,
 			signingKeysList,
 			signers,
 			rootKey,
@@ -153,6 +155,24 @@ describe.skipIf(process.platform !== 'linux')('release-signing verify with a for
 		await expect(verify()).resolves.toMatchObject({exitCode: 1, stderr: expect.stringContaining("isn't signed")})
 		await saveRelease({signers: [otherSigner], signingKeysList: signedList(root, otherSigner, '2026-10-23T00:00:00Z')})
 		await expect(verify()).resolves.toMatchObject({exitCode: 1, stderr: expect.stringContaining("isn't approved")})
+	})
+
+	test('preserves the full fork version and requires UTF-8 manifest bytes', async () => {
+		const version = '2.1.0+local.001'
+		const manifestText = createManifest(version)
+		const manifestFile = path.join(release, 'manifest.txt')
+		await fs.writeFile(manifestFile, manifestText)
+		await saveRelease({manifestText})
+		const result = await verify()
+		expect(result.exitCode).toBe(0)
+		expect(result.stdout).toContain(`(${version}) is signed`)
+		expect(result.stdout).toContain('Its release notes are signed')
+
+		await fs.writeFile(manifestFile, Uint8Array.of(0xc3))
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('manifest is not valid UTF-8'),
+		})
 	})
 
 	test('requires the saved quorum for both the manifest and release notes', async () => {
