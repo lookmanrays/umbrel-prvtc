@@ -17,6 +17,7 @@ import {parseArgs} from 'node:util'
 
 import {$} from 'execa'
 
+import {readForkTrustSnapshot} from '../source/modules/update/fork-trust-profile.ts'
 import {
 	BUNDLED_SIGNING_KEYS_PATH,
 	DOWNLOAD_SIZE_LIMIT,
@@ -34,6 +35,7 @@ import {
 	newestSigningKeysList,
 	parseReleaseManifest,
 	parseSigningKeysList,
+	readReleaseSignatures,
 	readSignatureFile,
 	releaseDirectoryUrl,
 	releaseFileUrl,
@@ -94,6 +96,8 @@ const usage = `
         --release-notes <file>            sign, root-sign: sign only these release notes, like to fix
                                           them. verify: check them instead of the release's.
         --files <directory>               verify: also check downloaded release files against the manifest
+        --fork-profile <directory>        verify on Linux: inspect local release metadata using a private
+                                          absolute directory with profile.json (version 1, rootPublicKey) and trust/.
         --output <directory>              sync: write the files to upload there, laid out like the bucket
 `
 
@@ -519,6 +523,21 @@ async function verifySignedRelease(files: ReleaseFiles) {
 	}
 }
 
+async function verifyForkRelease(directory: string, profileDirectory: string) {
+	const {forkSigningPolicy, signingKeys} = await readForkTrustSnapshot(profileDirectory)
+	const {manifest, releaseNotes, signatureFiles} = await readRelease(directory)
+	const notesSignatureFile = signatureFiles[RELEASE_NOTES_SIGNATURE_FILE]
+	const release = await verifyRelease({
+		manifest,
+		manifestSignatures: readReleaseSignatures(signatureFiles[MANIFEST_SIGNATURE_FILE] ?? ''),
+		releaseNotes,
+		releaseNotesSignatures: notesSignatureFile ? readReleaseSignatures(notesSignatureFile) : undefined,
+		signingKeys,
+		forkSigningPolicy,
+	})
+	return {...release, signingKeys}
+}
+
 // A signature file with a signer's new signature, replacing any they made before, and the newest approved
 // keys list
 export function addReleaseSignature({
@@ -789,9 +808,19 @@ function printUploadStep(directory: string, releaseNotes?: string) {
 	console.log(`  ./scripts/release-signing verify ${directory}`)
 }
 
-async function verify(source: string, {releaseNotes, files}: {releaseNotes?: string; files?: string}) {
-	const directory = releaseDirectory(source)
-	const release = await verifySignedRelease(await readRelease(directory, {releaseNotes}))
+async function verify(
+	source: string,
+	{releaseNotes, files, forkProfile}: {releaseNotes?: string; files?: string; forkProfile?: string},
+) {
+	const inspectFork = forkProfile !== undefined
+	if (inspectFork && (isUrl(source) || releaseNotes !== undefined || files !== undefined)) {
+		throw new Error('Fork profile verification accepts only local release metadata without optional file overrides')
+	}
+	const directory = releaseDirectory(inspectFork ? path.resolve(source) : source)
+	const release = inspectFork
+		? await verifyForkRelease(directory, forkProfile)
+		: await verifySignedRelease(await readRelease(directory, {releaseNotes}))
+	if (inspectFork) console.log('Verified against the saved fork policy snapshot for inspection only')
 	if (release.signedByRootKey) {
 		console.log(`${release.name} (${release.version}) is signed by the root key ${release.signingKeys.rootKey}`)
 	} else {
@@ -802,9 +831,10 @@ async function verify(source: string, {releaseNotes, files}: {releaseNotes?: str
 			`approved by the list from ${release.signingKeys.date.toISOString()}, which needs ${release.signingKeys.requiredSignatures}`,
 		)
 	}
+	const notesFailure = inspectFork ? 'Release notes could not be verified' : "Devices don't show its release notes"
 	console.log(
 		release.releaseNotesError
-			? `Devices don't show its release notes: ${release.releaseNotesError.message}`
+			? `${notesFailure}: ${release.releaseNotesError.message}`
 			: 'Its release notes are signed',
 	)
 	if (!files) return
@@ -1097,6 +1127,7 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href)
 				options: {
 					'release-notes': {type: 'string'},
 					files: {type: 'string'},
+					'fork-profile': {type: 'string'},
 					confirm: {type: 'string'},
 					signature: {type: 'string'},
 					'release-notes-signature': {type: 'string'},
@@ -1116,9 +1147,13 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href)
 		...values,
 		releaseNotes: values['release-notes'],
 		releaseNotesSignature: values['release-notes-signature'],
+		forkProfile: values['fork-profile'],
 	}
 
 	try {
+		if (options.forkProfile !== undefined && command !== 'verify') {
+			throw new Error('--fork-profile is only supported for read-only verification')
+		}
 		if (command === 'list-keys' && commandArguments.length === 0) {
 			await listKeys()
 		} else if (command === 'provision' && commandArguments.length === 1) {

@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {chmod, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -24,7 +24,21 @@ vi.mock('../utilities/durable-filesystem.ts', async (importOriginal) => {
 const write = vi.mocked(writeFileDurably)
 const realWrite = write.getMockImplementation()!
 
-describe('ForkSigningPolicyStore', () => {
+test('refuses policy discovery or writes in an unsupported namespace', async () => {
+	write.mockClear()
+	const linux = process.platform === 'linux'
+	const policy = new ForkSigningPolicyStore(linux ? '/proc' : '/unused-fork-policy', {
+		rootPublicKey: createRootKey().publicKey,
+	})
+	const resolve = vi.fn(async () => [])
+	await expect(policy.refresh(resolve)).rejects.toMatchObject({
+		cause: {message: expect.stringContaining(linux ? 'require an ext-family or tmpfs filesystem' : 'require Linux')},
+	})
+	expect(resolve).not.toHaveBeenCalled()
+	expect(write).not.toHaveBeenCalled()
+})
+
+describe.skipIf(process.platform !== 'linux')('ForkSigningPolicyStore', () => {
 	const rootKey = createRootKey()
 	const signer = createSigningKey('fixture-release-signer')
 	const forkSigningPolicy = {rootPublicKey: rootKey.publicKey}
@@ -160,6 +174,18 @@ describe('ForkSigningPolicyStore', () => {
 		await expect(store().refresh(resolve)).rejects.toThrow('unavailable or invalid')
 		expect(resolve).not.toHaveBeenCalled()
 		expect(write).not.toHaveBeenCalled()
+	})
+
+	test('requires a private namespace before a refresh can read or write policy', async () => {
+		const before = await readFile(file)
+		await chmod(directory, 0o770)
+		const resolve = vi.fn(async () => [newerList])
+		await expect(store().refresh(resolve)).rejects.toMatchObject({
+			cause: {message: 'The update directory is not protected'},
+		})
+		expect(resolve).not.toHaveBeenCalled()
+		expect(write).not.toHaveBeenCalled()
+		expect(await readFile(file)).toEqual(before)
 	})
 
 	test('rejects malformed, wrong-root or incomplete persisted policy', async () => {

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto'
-import {constants} from 'node:fs'
-import {lstat, open} from 'node:fs/promises'
+import {lstat} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -12,6 +11,7 @@ import fse from 'fs-extra'
 import {detectDevice} from '../system/system.ts'
 import {syncDirectory} from '../utilities/durable-filesystem.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
+import {openPrivateUpdateFile} from './private-update-files.ts'
 import {getBootFlow, installUpdateBundle} from './rugix.ts'
 import {
 	MANIFEST_FILE,
@@ -37,26 +37,6 @@ export async function getDevice() {
 	return {bootFlow: await getBootFlow(), arch: getArch()}
 }
 
-// Check each ancestor before following the next name. A sticky directory such as
-// /tmp is safe here only because each entry down to the spool has a trusted owner.
-async function checkSpoolDirectory(directory: string, owner: number) {
-	const root = path.parse(directory).root
-	let parent = root
-	for (const segment of directory.slice(root.length).split(path.sep).filter(Boolean)) {
-		parent = path.join(parent, segment)
-		const entry = await lstat(parent)
-		if (!entry.isDirectory() || (entry.uid !== owner && entry.uid !== 0)) {
-			throw new UpdateError('The update bundle directory is not protected')
-		}
-		if ((entry.mode & 0o022) !== 0 && (entry.mode & 0o1000) === 0) {
-			throw new UpdateError('The update bundle directory is not protected')
-		}
-		if (parent === directory && (entry.uid !== owner || (entry.mode & 0o077) !== 0)) {
-			throw new UpdateError('The update bundle directory is not private')
-		}
-	}
-}
-
 // The caller supplies the selected signed entry and retains exclusive ownership
 // of the completed private spool until Rugix returns.
 export async function installVerifiedLocalBundle(
@@ -64,38 +44,19 @@ export async function installVerifiedLocalBundle(
 	bundle: NonNullable<ReturnType<typeof findUpdateBundle>>,
 	onProgress?: (progress: number) => void,
 ) {
-	const owner = process.geteuid?.()
-	if (owner === undefined || !path.isAbsolute(spoolDirectory)) {
-		throw new UpdateError('The update bundle requires a private local directory')
-	}
-	const directory = path.resolve(spoolDirectory)
-	if (directory === path.parse(directory).root) throw new UpdateError('The update bundle directory is not private')
 	const {name, sha256, bundleHash} = bundle
 	if (!/^[A-Za-z0-9._+-]+$/.test(name) || name === '.' || name === '..') {
 		throw new ReleaseVerificationError('The signed update bundle filename is invalid')
 	}
-	await checkSpoolDirectory(directory, owner)
-
-	const bundlePath = path.join(directory, name)
-	const file = await open(bundlePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+	const {file, stat: original, pathname: bundlePath} = await openPrivateUpdateFile(path.join(spoolDirectory, name))
 	try {
-		const original = await file.stat({bigint: true})
-		if (
-			!original.isFile() ||
-			original.uid !== BigInt(owner) ||
-			original.nlink !== 1n ||
-			(original.mode & 0o077n) !== 0n
-		) {
-			throw new UpdateError('The update bundle is not a private regular file')
-		}
-
 		const hash = crypto.createHash('sha256')
 		for await (const chunk of file.createReadStream({autoClose: false})) hash.update(chunk)
 		if (hash.digest('hex') !== sha256) {
 			throw new ReleaseVerificationError("The update bundle doesn't match the signed release")
 		}
 		await file.sync()
-		await syncDirectory(directory)
+		await syncDirectory(path.dirname(bundlePath))
 
 		const current = await lstat(bundlePath, {bigint: true})
 		if (
