@@ -192,10 +192,11 @@ export function createManifest(
 		files?: Record<string, ReleaseFile>
 	} = {},
 ) {
-	const fileLines = Object.entries(files).map(([file, {sha256, bundle, bootFlow, arch, type}]) =>
+	const fileLines = Object.entries(files).map(([file, {sha256, bundle, bootFlow, arch, type, size}]) =>
 		[
 			`File: ${file} sha256:${sha256}`,
 			...(bundle ? [`bundle:${bundle}`] : []),
+			...(size !== undefined ? [`size:${size}`] : []),
 			...(bootFlow ? [`boot-flow:${bootFlow}`] : []),
 			...(arch ? [`arch:${arch}`] : []),
 			...(type ? [`type:${type}`] : []),

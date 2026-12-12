@@ -1,13 +1,13 @@
 import crypto from 'node:crypto'
+import {readFileSync} from 'node:fs'
 
 import semver from 'semver'
 
 import type Umbreld from '../../index.ts'
 import type {ProgressStatus} from '../apps/schema.ts'
 import {detectDevice, isUmbrelOS} from '../system/system.ts'
-import {resolveForkRelease, type ForkFeedProfile} from './fork-release-feed.ts'
 import SigningKeys from './signing-keys.ts'
-import {getDevice, installRelease} from './install-release.ts'
+import {findForkUpdateBundle, getDevice, installRelease} from './install-release.ts'
 import {
 	ReleaseVerificationError,
 	UpdateError,
@@ -22,6 +22,7 @@ import {
 	selectReleaseNotes,
 	verifyRelease,
 } from './release-signing.ts'
+import {FORK_SIGNING_KEYS_FILENAME, UPDATE_CONFIG_PATH, installedUpdateConfig} from './update-config.ts'
 
 export type ReleaseChannel = 'stable' | 'beta'
 
@@ -35,35 +36,51 @@ const idleStatus: ProgressStatus = {running: false, progress: 0, description: ''
 // manifest too, that runs to install it.
 export default class Update {
 	#umbreld: Umbreld
-	#updateServerUrl: string
-	#forkFeed?: ForkFeedProfile
+	#updateServerUrl?: string
+	#testingUpdateServerUrl?: string
+	#releaseRepository?: string
 	#status = idleStatus
-	signingKeys: SigningKeys
+	#signingKeys?: SigningKeys
 	logger: Umbreld['logger']
 
 	constructor(
 		umbreld: Umbreld,
-		{
-			updateServerUrl = 'https://api.umbrel.com/latest-release',
-			signingKeys = {},
-			forkFeed,
-		}: {
-			updateServerUrl?: string
+		options?: {
+			updateServerUrl: string
 			signingKeys?: ConstructorParameters<typeof SigningKeys>[1]
-			forkFeed?: ForkFeedProfile
-		} = {},
+		},
 	) {
 		this.#umbreld = umbreld
-		this.#updateServerUrl = updateServerUrl
-		this.#forkFeed = forkFeed
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(name.toLowerCase())
-		this.signingKeys = new SigningKeys(umbreld, signingKeys)
+		if (options) {
+			this.#updateServerUrl = options.updateServerUrl
+			this.#signingKeys = new SigningKeys(umbreld, options.signingKeys)
+			return
+		}
+		try {
+			const config = installedUpdateConfig.parse(JSON.parse(readFileSync(UPDATE_CONFIG_PATH, 'utf8')))
+			this.#updateServerUrl = config.updateServerUrl
+			this.#testingUpdateServerUrl = config.testingUpdateServerUrl
+			this.#releaseRepository = config.releaseRepository
+			this.#signingKeys = new SigningKeys(umbreld, {
+				...config.signingKeys,
+				savedSigningKeysFilename: FORK_SIGNING_KEYS_FILENAME,
+				followSigningKeysRedirects: false,
+			})
+		} catch {
+			this.logger.log('Fork update configuration is unavailable')
+		}
+	}
+
+	get signingKeys() {
+		if (!this.#signingKeys) throw new UpdateError('Fork update configuration is unavailable')
+		return this.#signingKeys
 	}
 
 	async start() {
 		this.logger.log('Starting update')
-		if (this.#forkFeed === undefined) await this.signingKeys.start()
+		await this.#signingKeys?.start()
 	}
 
 	async stop() {
@@ -118,7 +135,9 @@ export default class Update {
 			this.logger.error(`Failed to detect boot flow`, error)
 		}
 
-		const updateUrl = new URL(this.#updateServerUrl)
+		const server = this.#releaseRepository && channel === 'beta' ? this.#testingUpdateServerUrl : this.#updateServerUrl
+		if (!server) return undefined
+		const updateUrl = new URL(server)
 		// Provide context to the update server about the underlying device and platform
 		// so we can avoid the 1.0 update situation where we need to shim multiple update
 		// mechanisms and error-out updates for unsupported platforms. This also helps
@@ -137,27 +156,44 @@ export default class Update {
 		const response = await fetch(updateUrl, {
 			headers: {'User-Agent': `umbrelOS ${this.#umbreld.version}`},
 			signal: AbortSignal.timeout(30_000),
+			...(this.#releaseRepository && {credentials: 'omit', redirect: 'error'}),
 		})
 		if (!response.ok) throw new Error(`Update server responded with HTTP ${response.status}`)
 		const {releaseUrl} = JSON.parse(await readText(response)) as {releaseUrl?: unknown}
 		// Releases from before signing only come with an unsigned update script, which this device never runs
-		return typeof releaseUrl === 'string' ? releaseUrl : undefined
+		return typeof releaseUrl === 'string' ? {releaseUrl, channel} : undefined
 	}
 
-	async #checkForkFeed(profile: ForkFeedProfile, releaseUrl?: string) {
-		const [{deviceId}, isOS, device] = await Promise.all([detectDevice(), isUmbrelOS(), getDevice()])
-		return resolveForkRelease(
-			profile,
-			{version: this.#umbreld.version, device: deviceId, platform: isOS ? 'umbrelOS' : 'unknown', ...device},
-			releaseUrl,
-		)
-	}
-
-	// The signed stock release to check or install, discovered or explicitly supplied.
+	// The same signed release path serves discovery and installation.
 	async #findRelease(releaseUrl?: string) {
-		releaseUrl ??= await this.#getLatestReleaseUrl()
+		const keys = this.signingKeys
+		const discovered = releaseUrl === undefined ? await this.#getLatestReleaseUrl() : undefined
+		releaseUrl ??= discovered?.releaseUrl
 		if (!releaseUrl) return undefined
-		const url = releaseDirectoryUrl(releaseUrl)
+		let url: string
+		let tagVersion: string | undefined
+		if (this.#releaseRepository) {
+			const requested = URL.parse(releaseUrl)
+			const prefix = `/${this.#releaseRepository}/releases/download/`
+			const tag = requested?.pathname.startsWith(prefix)
+				? requested.pathname.slice(prefix.length).replace(/\/$/, '')
+				: ''
+			tagVersion = tag.replace(/^v/, '')
+			if (
+				requested?.origin !== 'https://github.com' ||
+				requested.username ||
+				requested.password ||
+				requested.search ||
+				requested.hash ||
+				!tagVersion ||
+				semver.valid(tagVersion) !== tagVersion
+			) {
+				throw new ReleaseVerificationError('The release URL must identify a version in the configured fork repository')
+			}
+			url = `${requested.origin}${prefix}${tag}/`
+		} else {
+			url = releaseDirectoryUrl(releaseUrl)
+		}
 
 		const userAgent = `umbrelOS ${this.#umbreld.version}`
 		const [manifest, manifestSignatureFile, notes] = await Promise.all([
@@ -169,7 +205,7 @@ export default class Update {
 				return {releaseNotes: undefined, signatureFile: undefined}
 			}),
 		])
-		const rootPublicKey = this.signingKeys.rootPublicKey
+		const rootPublicKey = keys.rootPublicKey
 		const manifestSignatures = readSignatureFile(manifestSignatureFile, rootPublicKey)
 		const releaseNotesSignatures = notes.signatureFile
 			? readSignatureFile(notes.signatureFile, rootPublicKey)
@@ -184,9 +220,9 @@ export default class Update {
 		// verifies without reaching any other source. Refreshing as well means a revoked key can't sign the
 		// release, and only the newest list counts, so an older one a release carries can't bring a revoked
 		// key back. If no source is reachable this uses the newest list the device has seen.
-		let signingKeys = await this.signingKeys.refresh()
+		let signingKeys = await keys.refresh()
 		for (const carried of [manifestSignatures.signingKeys, releaseNotesSignatures?.signingKeys]) {
-			if (carried) signingKeys = await this.signingKeys.offer(carried)
+			if (carried) signingKeys = await keys.offer(carried)
 		}
 		const release = await verifyRelease({
 			manifest,
@@ -194,7 +230,14 @@ export default class Update {
 			releaseNotes: notes.releaseNotes,
 			releaseNotesSignatures,
 			signingKeys,
+			...(this.#releaseRepository && {forkSigningPolicy: {rootPublicKey}}),
 		})
+		if (tagVersion !== undefined && release.version !== tagVersion) {
+			throw new ReleaseVerificationError('The signed release version does not match its tag')
+		}
+		if (this.#releaseRepository && discovered?.channel === 'stable' && semver.prerelease(release.version)) {
+			return undefined
+		}
 		// A release installs without release notes it can't show
 		if (release.releaseNotesError) this.logger.error("Not showing the release's notes", release.releaseNotesError)
 		return {releaseUrl: url, manifest, release}
@@ -204,7 +247,12 @@ export default class Update {
 	async #hasUpdateForDevice(release: Awaited<ReturnType<typeof verifyRelease>>) {
 		try {
 			const device = await getDevice()
-			if (findUpdateBundle(release, device) || findUpdateScript(release, device)) return true
+			if (
+				this.#releaseRepository
+					? findForkUpdateBundle(release, device)
+					: findUpdateBundle(release, device) || findUpdateScript(release, device)
+			)
+				return true
 		} catch (error) {
 			this.logger.error('Failed to detect boot flow', error)
 		}
@@ -221,9 +269,7 @@ export default class Update {
 		releaseNotes: string
 		manifestHash?: string
 	}> {
-		const check =
-			this.#forkFeed === undefined ? this.#findRelease(releaseUrl) : this.#checkForkFeed(this.#forkFeed, releaseUrl)
-		const found = await check.catch((error) => {
+		const found = await this.#findRelease(releaseUrl).catch((error) => {
 			// Other errors can repeat what the update or download server sent, like a URL or part of a
 			// response, so callers like MCP clients only see that the check failed
 			if (error instanceof UpdateError) throw error
@@ -234,30 +280,27 @@ export default class Update {
 
 		const {release} = found
 		return {
-			available:
-				semver.gt(release.version, this.#umbreld.version) &&
-				(this.#forkFeed !== undefined || (await this.#hasUpdateForDevice(release))),
+			available: semver.gt(release.version, this.#umbreld.version) && (await this.#hasUpdateForDevice(release)),
 			version: release.version,
 			name: release.name,
 			releaseNotes: selectReleaseNotes(release.releaseNotes, this.#umbreld.version),
 			// Given back to install, so it only installs this release
-			manifestHash: 'manifestHash' in found ? found.manifestHash : manifestHash(found.manifest),
+			manifestHash: manifestHash(found.manifest),
 		}
 	}
 
 	// Install the latest signed release, or the one at releaseUrl, ready to boot into on the next restart.
 	// Given the manifestHash a check returned, it only installs that release, since the update server can
-	// point at a different one between the user seeing it and installing it. Older clients that don't give
-	// one install the latest. Returns whether it installed. Failures are reported through the update status.
+	// point at a different one between the user seeing it and installing it. On stock, older clients that
+	// don't give one install the latest. Returns whether it installed; failures are reported through status.
 	async install({releaseUrl, manifestHash: checkedManifestHash}: {releaseUrl?: string; manifestHash?: string} = {}) {
-		if (this.#forkFeed !== undefined) {
-			this.#setStatus({...idleStatus, error: 'Fork update installation is unavailable'})
-			return false
-		}
 		if (this.#status.running) throw new Error('An update is already running')
 		this.#setStatus({...idleStatus, running: true, description: 'Updating...'})
 
 		try {
+			if (this.#releaseRepository && !checkedManifestHash) {
+				throw new ReleaseVerificationError('Check for updates and confirm the exact release before installing')
+			}
 			const found = await this.#findRelease(releaseUrl)
 			if (!found) throw new ReleaseVerificationError('No signed release found')
 
@@ -270,7 +313,7 @@ export default class Update {
 			// The update server's latest release has to be newer so it can't roll a device back. A release
 			// asked for by URL, like a test build, can be any version.
 			const {release} = found
-			if (!releaseUrl && !semver.gt(release.version, this.#umbreld.version)) {
+			if ((this.#releaseRepository || !releaseUrl) && !semver.gt(release.version, this.#umbreld.version)) {
 				throw new ReleaseVerificationError(
 					`umbrelOS ${release.version} isn't newer than the installed ${this.#umbreld.version}`,
 				)
@@ -284,6 +327,7 @@ export default class Update {
 				manifest: found.manifest,
 				release,
 				installedVersion: this.#umbreld.version,
+				...(this.#releaseRepository && {forkDataDirectory: this.#umbreld.dataDirectory}),
 				onStatus: (status) => {
 					// Only log whole percents
 					if (status.progress !== undefined && Math.floor(status.progress) > Math.floor(this.#status.progress)) {
@@ -300,7 +344,16 @@ export default class Update {
 			return false
 		}
 
-		this.#setStatus({running: false, progress: 100, description: 'Restarting...'})
+		this.#setStatus({running: !!this.#releaseRepository, progress: 100, description: 'Restarting...'})
+		return true
+	}
+
+	rebootAfterUpdateFailed() {
+		if (!this.#releaseRepository) return false
+		this.#setStatus({
+			...idleStatus,
+			error: 'The OS update may be awaiting a reboot. Check its boot state before retrying.',
+		})
 		return true
 	}
 }

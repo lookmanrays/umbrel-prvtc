@@ -1,3 +1,4 @@
+import {lstat} from 'node:fs/promises'
 import process from 'node:process'
 import {setTimeout} from 'node:timers/promises'
 import {parseArgs} from 'node:util'
@@ -8,6 +9,7 @@ import {trpc} from '../cli-client.ts'
 import {reboot} from '../system/system.ts'
 import {installRelease, type InstallStatus} from './install-release.ts'
 import {installUpdateBundle} from './rugix.ts'
+import {UPDATE_CONFIG_PATH} from './update-config.ts'
 import {downloadReleaseManifest, parseReleaseManifest, releaseDirectoryUrl} from './release-signing.ts'
 
 const usage = `
@@ -138,6 +140,12 @@ export async function updateCli(args: string[]) {
 	}
 
 	if (!values['skip-signature-check']) return installSignedRelease(target)
+	try {
+		await lstat(UPDATE_CONFIG_PATH)
+		throw new Error('Unsigned update installation is unavailable on the configured fork')
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+	}
 	// An update bundle rather than a release
 	if (target.endsWith('.update')) return installUnverifiedBundle(target)
 	return installUnverifiedRelease(target)

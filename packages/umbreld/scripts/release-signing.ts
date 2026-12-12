@@ -8,6 +8,7 @@
 // root key holder signs it with `sign-keys-list`.
 
 import crypto from 'node:crypto'
+import {createReadStream} from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -17,7 +18,7 @@ import {parseArgs} from 'node:util'
 
 import {$} from 'execa'
 
-import {readForkTrustSnapshot} from '../source/modules/update/fork-trust-profile.ts'
+import {writeFileDurably} from '../source/modules/utilities/durable-filesystem.ts'
 import {
 	BUNDLED_SIGNING_KEYS_PATH,
 	DOWNLOAD_SIZE_LIMIT,
@@ -35,7 +36,7 @@ import {
 	newestSigningKeysList,
 	parseReleaseManifest,
 	parseSigningKeysList,
-	readReleaseSignatures,
+	readText,
 	readSignatureFile,
 	releaseDirectoryUrl,
 	releaseFileUrl,
@@ -49,6 +50,11 @@ import {
 	type SigningKey,
 	type SigningKeysList,
 } from '../source/modules/update/release-signing.ts'
+import {
+	FORK_SIGNING_KEYS_FILENAME,
+	UPDATE_CONFIG_PATH,
+	installedUpdateConfig,
+} from '../source/modules/update/update-config.ts'
 import {
 	blockstreamMerkleRoot,
 	isComplete,
@@ -74,6 +80,7 @@ const usage = `
                                           signing key, adding to any signatures they already have
         root-sign <release>               Sign a release with the root key alone, for emergencies
         verify <release>                  Check a release the way a device does
+        package-update-config             Stage verified fork policy in an OS overlay
         sync                              Show what in releases/ would add to the download server: more
                                           signatures, later signed release notes, completed timestamps
 
@@ -97,9 +104,10 @@ const usage = `
         --release-notes <file>            sign, root-sign: sign only these release notes, like to fix
                                           them. verify: check them instead of the release's.
         --files <directory>               verify: also check downloaded release files against the manifest
-        --fork-profile <directory>        verify on Linux: inspect local release metadata using a private
-                                          absolute directory with profile.json (version 1, rootPublicKey) and trust/.
-        --output <directory>              sync: write the files to upload there, laid out like the bucket
+        --update-config <file>            Use the fork's installed update configuration.
+        --signing-keys <file>             Fork mode: absolute path to the local privatica-signing-keys.txt.
+                                          Fork verify uses this approved list offline, with a local release.
+        --output <directory>              sync: upload layout; package-update-config: OS overlay root.
 `
 
 // This Mac's signing key, wrapped: the Secure Enclave's encrypted form of it, which only this Mac's Secure
@@ -131,6 +139,68 @@ export const archivedSigningKeysListName = (date: Date) =>
 		.toISOString()
 		.replace(/\.\d{3}Z$/, 'Z')
 		.replace(/[-:]/g, '')}-umbrelos-signing-keys.txt`
+
+// The CLI selects its trust and storage once. Imports such as the stock sync planner keep stock defaults.
+let fork: {config: ReturnType<typeof installedUpdateConfig.parse>; configFile: string; listFile: string} | undefined
+
+const rootKey = () => fork?.config.signingKeys.rootPublicKey ?? ROOT_PUBLIC_KEY
+const listFile = () => fork?.listFile ?? BUNDLED_SIGNING_KEYS_PATH
+const listUrls = () => fork?.config.signingKeys.signingKeysUrls ?? SIGNING_KEYS_URLS
+const signerFile = () =>
+	fork
+		? path.join(
+				os.homedir(),
+				'Library/Application Support/Privatica Home Release Signing',
+				fork.config.releaseRepository.toLowerCase(),
+				'wrapped-signing-key',
+			)
+		: SIGNING_KEY_PATH
+
+// Fork list changes stay in the local working list. The stock CLI still makes its published and archived copies.
+async function writeList(text: string) {
+	const file = listFile()
+	if (fork) await writeFileDurably(file, file + '.' + crypto.randomUUID(), text)
+	else await fs.writeFile(file, text)
+}
+
+async function editableList() {
+	try {
+		const text = await fs.readFile(listFile(), 'utf8')
+		const draft = parseSigningKeysList(text)
+		if (fork && draft.rootSignatures.length > 0) verifySigningKeysList(text, rootKey())
+		return draft
+	} catch (error) {
+		if (!fork || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+		return {keys: [], requiredSignatures: 1, revokedReleases: [], rootSignatures: []}
+	}
+}
+
+// The Dockerfile already copies packages/os/overlay into the OS root. Stage the signed list first and
+// the config last, so the new fork config is only visible after the public list is present.
+async function packageUpdateConfig(output: string) {
+	if (!fork) throw new Error('Packaging requires the fork update config and local signing keys list')
+	const installedList = path.join(path.dirname(UPDATE_CONFIG_PATH), FORK_SIGNING_KEYS_FILENAME)
+	if (fork.config.signingKeys.bundledSigningKeysPath !== installedList) {
+		throw new Error('The packaged signing keys path must be ' + installedList)
+	}
+	const {text, keys, requiredSignatures} = verifySigningKeysList(await read(fork.listFile), rootKey())
+	if (keys.length < requiredSignatures) throw new Error('The signer list cannot meet its required quorum')
+	const directory = path.join(await fs.realpath(output), path.dirname(UPDATE_CONFIG_PATH))
+	await fs.mkdir(path.dirname(directory), {recursive: true})
+	await fs.mkdir(directory)
+	const packagedList = path.join(directory, FORK_SIGNING_KEYS_FILENAME)
+	const packagedConfig = path.join(directory, path.basename(UPDATE_CONFIG_PATH))
+	try {
+		await fs.writeFile(packagedList, text, {flag: 'wx'})
+		await fs.writeFile(packagedConfig, JSON.stringify(fork.config, null, 2) + '\n', {flag: 'wx'})
+	} catch (error) {
+		// Remove only the two staged inputs in the dedicated directory this invocation created.
+		await Promise.allSettled([fs.rm(packagedList, {force: true}), fs.rm(packagedConfig, {force: true})])
+		await fs.rmdir(directory).catch(() => {})
+		throw error
+	}
+	console.log('Staged the fork update configuration and verified public signer list in ' + directory)
+}
 
 const isUrl = (source: string) => /^https?:\/\//.test(source)
 
@@ -195,25 +265,41 @@ async function secureEnclaveKey(
 	return stdout.trim()
 }
 
-const tool = (command: string) => `./scripts/release-signing ${command}`
+const tool = (command: string) =>
+	fork
+		? './scripts/release-signing --update-config ' +
+			shellQuote(fork.configFile) +
+			' --signing-keys ' +
+			shellQuote(fork.listFile) +
+			' ' +
+			command
+		: './scripts/release-signing ' + command
 
 // What to do about a signing key that can't be used any more, like after Touch ID's fingers changed
-const replaceKeySteps = `Delete it with ${tool('delete-key')}, create a new one with ${tool('provision <name>')} and ask the root key holder to approve it with ${tool('sign-keys-list')}.`
+const replaceKeySteps = () =>
+	`Delete it with ${tool('delete-key')}, create a new one with ${tool('provision <name>')} and ask the root key holder to approve it with ${tool('sign-keys-list')}.`
 
 // This Mac's signing key's public key, or undefined if it has none
-async function signingPublicKey(keyFile = SIGNING_KEY_PATH) {
+async function signingPublicKey(keyFile = signerFile()) {
 	if (!(await fs.stat(keyFile).catch(() => undefined))) return undefined
 	return secureEnclaveKey('public-key', keyFile).catch((error) => {
-		throw new Error(`This Mac's signing key at ${keyFile} can't be used: ${error.message}\n${replaceKeySteps}`)
+		throw new Error(`This Mac's signing key at ${keyFile} can't be used: ${error.message}\n${replaceKeySteps()}`)
 	})
+}
+
+async function readSigningKeysSource(source: string) {
+	if (!fork || !isUrl(source)) return read(source)
+	const response = await fetch(source, {redirect: 'error', signal: AbortSignal.timeout(30_000)})
+	if (!response.ok) throw new Error('HTTP ' + response.status)
+	return readText(response)
 }
 
 // The newest valid list from the bundled copy, every published source and any others, like a device
 async function findSigningKeys(others: (SigningKeysList | undefined)[] = []) {
 	const lists = await Promise.all(
-		[BUNDLED_SIGNING_KEYS_PATH, ...SIGNING_KEYS_URLS].map((source) =>
-			read(source)
-				.then((text) => verifySigningKeysList(text))
+		[listFile(), ...listUrls()].map((source) =>
+			readSigningKeysSource(source)
+				.then((text) => verifySigningKeysList(text, rootKey()))
 				.catch((error) => {
 					console.warn(`Skipping ${source}: ${error.message}`)
 					return undefined
@@ -229,16 +315,18 @@ type ListChange = {keys: SigningKey[]; requiredSignatures: number; revokedReleas
 
 // Write the bundled list with a change, unsigned until the root key holder signs it
 async function updateKeysList(change: (list: ListChange) => Partial<ListChange>) {
-	const {keys, requiredSignatures, revokedReleases} = parseSigningKeysList(
-		await fs.readFile(BUNDLED_SIGNING_KEYS_PATH, 'utf8'),
-	)
+	const {keys, requiredSignatures, revokedReleases} = await editableList()
 	const list = {keys, requiredSignatures, revokedReleases, ...change({keys, requiredSignatures, revokedReleases})}
 	if (list.requiredSignatures > list.keys.length) {
 		console.warn(
 			`\nReleases need ${list.requiredSignatures} signatures but only ${list.keys.length} keys are approved, so no release can be installed.`,
 		)
 	}
-	await fs.writeFile(BUNDLED_SIGNING_KEYS_PATH, formatSigningKeysList({date: new Date(), ...list, rootSignatures: []}))
+	await writeList(formatSigningKeysList({date: new Date(), ...list, rootSignatures: []}))
+	if (fork) {
+		console.log('Updated the local signer list. Run ' + tool('sign-keys-list') + ' for root approval.')
+		return
+	}
 	console.log(
 		`\nUpdated ${path.relative(process.cwd(), BUNDLED_SIGNING_KEYS_PATH)}. Commit it and open a pull request.`,
 	)
@@ -248,7 +336,7 @@ async function updateKeysList(change: (list: ListChange) => Partial<ListChange>)
 // Whether the bundled list approves a key, or an earlier root-signed list did, and what to do about it if
 // it can't sign yet
 async function keyStatus(publicKey: string) {
-	const {keys, rootSignatures} = parseSigningKeysList(await fs.readFile(BUNDLED_SIGNING_KEYS_PATH, 'utf8'))
+	const {keys, rootSignatures} = await editableList()
 	const approved = keys.find((key) => key.publicKey === publicKey)
 	if (approved) {
 		if (rootSignatures.length > 0) return {approved, description: `approved as ${approved.name}`}
@@ -259,7 +347,7 @@ async function keyStatus(publicKey: string) {
 		}
 	}
 
-	const archived = await fs.readdir(KEYS_ARCHIVE_DIRECTORY).catch(() => [])
+	const archived = fork ? [] : await fs.readdir(KEYS_ARCHIVE_DIRECTORY).catch(() => [])
 	for (const file of archived.sort().reverse()) {
 		const list = parseSigningKeysList(await fs.readFile(path.join(KEYS_ARCHIVE_DIRECTORY, file), 'utf8'))
 		const revoked = list.keys.find((key) => key.publicKey === publicKey)
@@ -273,7 +361,7 @@ async function keyStatus(publicKey: string) {
 	}
 	return {
 		description: "not approved, it isn't in the bundled keys list",
-		advice: `Check out the branch that approves it, or ${replaceKeySteps.charAt(0).toLowerCase()}${replaceKeySteps.slice(1)}`,
+		advice: `Check out the branch that approves it, or ${replaceKeySteps().charAt(0).toLowerCase()}${replaceKeySteps().slice(1)}`,
 	}
 }
 
@@ -285,7 +373,7 @@ async function listKeys() {
 	}
 	const {description, advice} = await keyStatus(publicKey)
 	console.log(`${publicKey}  ${description}`)
-	console.log(`Saved, wrapped by the Secure Enclave, at ${SIGNING_KEY_PATH}`)
+	console.log(`Saved, wrapped by the Secure Enclave, at ${signerFile()}`)
 	if (advice) console.log(advice)
 }
 
@@ -299,12 +387,12 @@ async function provision(name: string) {
 			`This Mac already has a signing key, ${existing}, ${(await keyStatus(existing)).description}. Delete it first with ${tool('delete-key')}`,
 		)
 	}
-	const {keys} = parseSigningKeysList(await fs.readFile(BUNDLED_SIGNING_KEYS_PATH, 'utf8'))
+	const {keys} = await editableList()
 	if (keys.some((key) => key.name === name)) throw new Error(`There's already an approved key called ${name}`)
 
 	console.log('Creating a signing key in the Secure Enclave. Signing with it will need Touch ID.')
-	const publicKey = await secureEnclaveKey('create', SIGNING_KEY_PATH)
-	console.log(`Saved the signing key ${publicKey}, wrapped by the Secure Enclave, to ${SIGNING_KEY_PATH}`)
+	const publicKey = await secureEnclaveKey('create', signerFile())
+	console.log(`Saved the signing key ${publicKey}, wrapped by the Secure Enclave, to ${signerFile()}`)
 	console.log(
 		"Only this Mac's Secure Enclave can use it, so it can't be restored to another Mac, and adding or removing a Touch ID fingerprint makes it unusable. Either way, provision a new one.",
 	)
@@ -316,7 +404,7 @@ async function provision(name: string) {
 // shows the key and how to confirm deleting it: with its public key, or for a key it can't read, like
 // after Touch ID's fingers changed, the SHA-256 of its key file.
 async function deleteKey({confirm}: {confirm?: string} = {}) {
-	const keyFile = await fs.readFile(SIGNING_KEY_PATH).catch(() => undefined)
+	const keyFile = await fs.readFile(signerFile()).catch(() => undefined)
 	if (!keyFile) throw new Error('This Mac has no signing key')
 	const publicKey = await signingPublicKey().catch(() => undefined)
 	const key = publicKey ?? sha256(keyFile)
@@ -326,14 +414,14 @@ async function deleteKey({confirm}: {confirm?: string} = {}) {
 		: {description: "unusable, like after Touch ID's fingers changed"}
 	if (confirm !== key) {
 		if (confirm !== undefined) throw new Error(`That isn't this Mac's signing key, ${key}`)
-		console.log(`${publicKey ?? `${SIGNING_KEY_PATH} (SHA-256 ${key})`}  ${status.description}`)
+		console.log(`${publicKey ?? `${signerFile()} (SHA-256 ${key})`}  ${status.description}`)
 		console.log("To delete it, which can't be undone:")
 		console.log(`  ${tool(`delete-key --confirm ${key}`)}`)
 		return
 	}
 
-	await fs.rm(SIGNING_KEY_PATH)
-	console.log(`Deleted ${SIGNING_KEY_PATH}`)
+	await fs.rm(signerFile())
+	console.log(`Deleted ${signerFile()}`)
 	if ('approved' in status && status.approved) {
 		console.log(`\n${status.approved.name} is still approved. Revoke it with ${tool(`revoke ${status.approved.name}`)}`)
 	}
@@ -409,22 +497,20 @@ type RootSignatureOptions = {signature?: string; date?: string}
 
 // Sign the bundled list with the root key. Without the signature it shows the message to sign.
 async function signKeysList({signature, date: dateString}: RootSignatureOptions = {}) {
-	const {keys, requiredSignatures, revokedReleases} = parseSigningKeysList(
-		await fs.readFile(BUNDLED_SIGNING_KEYS_PATH, 'utf8'),
-	)
-	const rootKey = ROOT_PUBLIC_KEY
+	const {keys, requiredSignatures, revokedReleases} = await editableList()
+	const root = rootKey()
 
 	const previous = await findSigningKeys().catch(() => undefined)
 	const date = signedDate(dateString, ...(previous ? [previous.date] : []))
 	const message = formatSigningKeysListMessage({date, requiredSignatures, keys, revokedReleases})
 	if (!signature) {
-		printRootSigningSteps(rootKey, message)
+		printRootSigningSteps(root, message)
 		console.log('Then save the list with the signature:')
 		console.log(`  ${tool(`sign-keys-list --date ${formatDate(date)} --signature <signature>`)}`)
 		return
 	}
-	if (!verifyBitcoinMessage(message, signature, rootKey)) {
-		throw new Error(`That isn't a signature of this list by the root key ${rootKey}`)
+	if (!verifyBitcoinMessage(message, signature, root)) {
+		throw new Error(`That isn't a signature of this list by the root key ${root}`)
 	}
 
 	const text = formatSigningKeysList({
@@ -434,7 +520,12 @@ async function signKeysList({signature, date: dateString}: RootSignatureOptions 
 		revokedReleases,
 		rootSignatures: [signature],
 	})
-	verifySigningKeysList(text)
+	verifySigningKeysList(text, root)
+	if (fork) {
+		await writeList(text)
+		console.log('Signed the local fork signer list at ' + listFile())
+		return
+	}
 	const archived = path.join(KEYS_ARCHIVE_DIRECTORY, archivedSigningKeysListName(date))
 	await fs.mkdir(KEYS_ARCHIVE_DIRECTORY, {recursive: true})
 	for (const file of [BUNDLED_SIGNING_KEYS_PATH, PUBLISHED_SIGNING_KEYS_PATH, archived]) await fs.writeFile(file, text)
@@ -513,7 +604,7 @@ function signedMessages({manifest, releaseNotes}: Pick<ReleaseFiles, 'manifest' 
 
 // The approved keys lists a release's signature files carry
 const carriedSigningKeys = ({signatureFiles}: ReleaseFiles) =>
-	Object.values(signatureFiles).map((text) => (text ? readSignatureFile(text).signingKeys : undefined))
+	Object.values(signatureFiles).map((text) => (text ? readSignatureFile(text, rootKey()).signingKeys : undefined))
 
 // Verify a release like a device does, against the newest of the lists its signature files carry and the
 // published ones
@@ -530,20 +621,25 @@ async function verifySignedRelease(files: ReleaseFiles) {
 	}
 }
 
-async function inspectForkRelease(directory: string, profileDirectory: string) {
-	const {forkSigningPolicy, signingKeys} = await readForkTrustSnapshot(profileDirectory)
-	const [manifest, {releaseNotes, signatureFiles}] = await Promise.all([
-		fs.readFile(path.join(directory, MANIFEST_FILE)),
-		readReleaseMetadata(directory),
+async function verifyLocalForkRelease(directory: string, releaseNotes?: string) {
+	const signingKeys = verifySigningKeysList(await read(listFile()), rootKey())
+	const [manifest, metadata] = await Promise.all([
+		readBytes(releaseFile(directory, MANIFEST_FILE)),
+		readReleaseMetadata(directory, releaseNotes),
 	])
-	const notesSignatureFile = signatureFiles[RELEASE_NOTES_SIGNATURE_FILE]
+	const parse = (file: SignatureFile) => {
+		const text = metadata.signatureFiles[file]
+		return text === undefined ? undefined : readSignatureFile(text, rootKey())
+	}
+	const manifestSignatures = parse(MANIFEST_SIGNATURE_FILE)
+	if (!manifestSignatures) throw new Error("This release isn't signed")
 	const {release} = await verifyForkRelease({
 		manifest,
-		manifestSignatures: readReleaseSignatures(signatureFiles[MANIFEST_SIGNATURE_FILE] ?? ''),
-		releaseNotes,
-		releaseNotesSignatures: notesSignatureFile ? readReleaseSignatures(notesSignatureFile) : undefined,
+		manifestSignatures,
+		releaseNotes: metadata.releaseNotes,
+		releaseNotesSignatures: parse(RELEASE_NOTES_SIGNATURE_FILE),
 		signingKeys,
-		forkSigningPolicy,
+		forkSigningPolicy: {rootPublicKey: rootKey()},
 	})
 	return {...release, signingKeys}
 }
@@ -630,11 +726,11 @@ async function prepareSigning(directory: string, {releaseNotes}: SignOptions) {
 	for (const file of signing) {
 		const message = messages[file]
 		if (message === undefined) continue
-		const existing = files.signatureFiles[file] ? readSignatureFile(files.signatureFiles[file]) : undefined
+		const existing = files.signatureFiles[file] ? readSignatureFile(files.signatureFiles[file], rootKey()) : undefined
 		const kept = keepValidSignatures({
 			message,
 			signatures: existing?.signatures ?? [],
-			rootSignatures: existing?.rootSignatures ?? [],
+			rootSignatures: fork ? [] : (existing?.rootSignatures ?? []),
 			signingKeys,
 		})
 		parts.push({file, message, ...kept})
@@ -681,7 +777,7 @@ const signCommand = (command: string, source: string, {releaseNotes}: SignOption
 // release on the download server hasn't changed since, and Touch ID's dialog, which macOS shows, names the
 // release and the signing key, so the signer can check them there too.
 async function sign(source: string, {confirm, ...options}: SignOptions & {confirm?: string} = {}) {
-	const keyPath = SIGNING_KEY_PATH
+	const keyPath = signerFile()
 	const directory = releaseDirectory(source)
 	const prepared = await prepareSigning(directory, options)
 	const {release, signingKeys, parts} = prepared
@@ -726,7 +822,7 @@ async function sign(source: string, {confirm, ...options}: SignOptions & {confir
 		// needs replacing. Touch ID failing, like cancelled, locked out or unavailable, doesn't.
 		const keyFailed = /^The Secure Enclave/.test(error.message)
 		throw new Error(
-			`Couldn't sign: ${error.message}${keyFailed ? `\nIf Touch ID's fingers changed since this key was made, it can't sign any more. ${replaceKeySteps}` : '. Sign again.'}`,
+			`Couldn't sign: ${error.message}${keyFailed ? `\nIf Touch ID's fingers changed since this key was made, it can't sign any more. ${replaceKeySteps()}` : '. Sign again.'}`,
 		)
 	})
 	const signed = JSON.parse(output) as string[]
@@ -815,22 +911,15 @@ function printUploadStep(directory: string, releaseNotes?: string) {
 	console.log(
 		`\nUpload them to ${directory}${releaseNotes ? `, with ${releaseNotes} as ${RELEASE_NOTES_FILE}` : ''}, then check it with:`,
 	)
-	console.log(`  ./scripts/release-signing verify ${directory}`)
+	console.log('  ' + tool('verify ' + shellQuote(directory)))
 }
 
-async function verify(
-	source: string,
-	{releaseNotes, files, forkProfile}: {releaseNotes?: string; files?: string; forkProfile?: string},
-) {
-	const inspectFork = forkProfile !== undefined
-	if (inspectFork && (isUrl(source) || releaseNotes !== undefined || files !== undefined)) {
-		throw new Error('Fork profile verification accepts only local release metadata without optional file overrides')
-	}
-	const directory = releaseDirectory(inspectFork ? path.resolve(source) : source)
-	const release = inspectFork
-		? await inspectForkRelease(directory, forkProfile)
+async function verify(source: string, {releaseNotes, files}: {releaseNotes?: string; files?: string}) {
+	const directory = releaseDirectory(source)
+	const release = fork
+		? await verifyLocalForkRelease(directory, releaseNotes)
 		: await verifySignedRelease(await readRelease(directory, {releaseNotes}))
-	if (inspectFork) console.log('Verified against the saved fork policy snapshot for inspection only')
+	if (fork) console.log('Verified offline against the configured fork signer list')
 	if (release.signedByRootKey) {
 		console.log(`${release.name} (${release.version}) is signed by the root key ${release.signingKeys.rootKey}`)
 	} else {
@@ -841,7 +930,7 @@ async function verify(
 			`approved by the list from ${release.signingKeys.date.toISOString()}, which needs ${release.signingKeys.requiredSignatures}`,
 		)
 	}
-	const notesFailure = inspectFork ? 'Release notes could not be verified' : "Devices don't show its release notes"
+	const notesFailure = fork ? 'Release notes could not be verified' : "Devices don't show its release notes"
 	console.log(
 		release.releaseNotesError
 			? `${notesFailure}: ${release.releaseNotesError.message}`
@@ -852,12 +941,16 @@ async function verify(
 	let checked = 0
 	let mismatched = false
 	for (const [file, {sha256: expectedSha256}] of Object.entries(release.files)) {
-		const data = await fs.readFile(path.join(files, file)).catch(() => undefined)
-		if (!data) {
+		const digest = crypto.createHash('sha256')
+		try {
+			for await (const chunk of createReadStream(path.join(files, file))) digest.update(chunk)
+		} catch (error) {
+			if (fork && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
 			console.log(`MISSING   ${file}`)
+			mismatched ||= fork !== undefined
 			continue
 		}
-		const matches = sha256(data) === expectedSha256
+		const matches = digest.digest('hex') === expectedSha256
 		console.log(`${matches ? 'OK      ' : 'MISMATCH'}  ${file}`)
 		checked++
 		mismatched ||= !matches
@@ -1137,7 +1230,8 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href)
 				options: {
 					'release-notes': {type: 'string'},
 					files: {type: 'string'},
-					'fork-profile': {type: 'string'},
+					'update-config': {type: 'string'},
+					'signing-keys': {type: 'string'},
 					confirm: {type: 'string'},
 					signature: {type: 'string'},
 					'release-notes-signature': {type: 'string'},
@@ -1157,12 +1251,36 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href)
 		...values,
 		releaseNotes: values['release-notes'],
 		releaseNotesSignature: values['release-notes-signature'],
-		forkProfile: values['fork-profile'],
 	}
 
 	try {
-		if (options.forkProfile !== undefined && command !== 'verify') {
-			throw new Error('--fork-profile is only supported for read-only verification')
+		const configFile = values['update-config']
+		const localList = values['signing-keys']
+		if (configFile !== undefined || localList !== undefined) {
+			if (
+				!configFile ||
+				!localList ||
+				!path.isAbsolute(localList) ||
+				path.basename(localList) !== FORK_SIGNING_KEYS_FILENAME
+			) {
+				throw new Error(
+					'--update-config requires --signing-keys with an absolute path to ' + FORK_SIGNING_KEYS_FILENAME,
+				)
+			}
+			if (command === 'sync' || command === 'root-sign') {
+				throw new Error(command + ' is only supported with the stock release policy')
+			}
+			if (
+				(command === 'verify' || command === 'sign') &&
+				[...commandArguments, ...(options.releaseNotes ? [options.releaseNotes] : [])].some(isUrl)
+			) {
+				throw new Error('Fork releases must be signed and verified from local files')
+			}
+			fork = {
+				config: installedUpdateConfig.parse(JSON.parse(await fs.readFile(configFile, 'utf8'))),
+				configFile,
+				listFile: localList,
+			}
 		}
 		if (command === 'list-keys' && commandArguments.length === 0) {
 			await listKeys()
@@ -1184,6 +1302,8 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href)
 			await sign(commandArguments[0], options)
 		} else if (command === 'verify' && commandArguments.length === 1) {
 			await verify(commandArguments[0], options)
+		} else if (command === 'package-update-config' && commandArguments.length === 0 && options.output) {
+			await packageUpdateConfig(options.output)
 		} else if (command === 'sync' && commandArguments.length === 0) {
 			await sync(options)
 		} else {

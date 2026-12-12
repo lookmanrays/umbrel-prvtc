@@ -451,7 +451,7 @@ describe('parseReleaseManifest()', () => {
 		const sha256 = `sha256:${'00'.repeat(32)}`
 		const manifest = createManifest('2.1.0')
 			.replace('Version: 2.1.0', 'Version: 2.1.0\nChannel: stable\nminimum-version: 2.0.0\nNote:')
-			.replace(`sha256:${'cd'.repeat(32)}`, `sha256:${'cd'.repeat(32)} size:1024 mirror=https://example.com`)
+			.replace(`sha256:${'cd'.repeat(32)}`, `sha256:${'cd'.repeat(32)} mirror=https://example.com`)
 			.concat(
 				[
 					// Files this can't read, which it leaves out

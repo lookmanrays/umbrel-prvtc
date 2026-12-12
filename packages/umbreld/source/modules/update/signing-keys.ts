@@ -21,6 +21,8 @@ export default class SigningKeys {
 	readonly rootPublicKey: string
 	#signingKeysUrls: string[]
 	#bundledSigningKeysPath: string
+	#savedSigningKeysFilename: string
+	#followSigningKeysRedirects: boolean
 	#refreshing?: Promise<SigningKeysList>
 	#saving: Promise<unknown> = Promise.resolve()
 	// The newest list this has seen if saving it failed, like on a full disk
@@ -33,18 +35,22 @@ export default class SigningKeys {
 			rootPublicKey = ROOT_PUBLIC_KEY,
 			signingKeysUrls = SIGNING_KEYS_URLS,
 			bundledSigningKeysPath = BUNDLED_SIGNING_KEYS_PATH,
+			savedSigningKeysFilename = 'umbrelos-signing-keys.txt',
+			followSigningKeysRedirects = true,
 		} = {},
 	) {
 		this.#umbreld = umbreld
 		this.rootPublicKey = rootPublicKey
 		this.#signingKeysUrls = signingKeysUrls
 		this.#bundledSigningKeysPath = bundledSigningKeysPath
+		this.#savedSigningKeysFilename = savedSigningKeysFilename
+		this.#followSigningKeysRedirects = followSigningKeysRedirects
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(`update:${name.toLowerCase()}`)
 	}
 
 	get #savedSigningKeysPath() {
-		return `${this.#umbreld.dataDirectory}/umbrelos-signing-keys.txt`
+		return `${this.#umbreld.dataDirectory}/${this.#savedSigningKeysFilename}`
 	}
 
 	// Save the list this release shipped with if it's newer than the saved copy, so going back to an older
@@ -87,6 +93,7 @@ export default class SigningKeys {
 					const response = await fetch(url, {
 						headers: {'User-Agent': `umbrelOS ${this.#umbreld.version}`},
 						signal: AbortSignal.timeout(30_000),
+						redirect: this.#followSigningKeysRedirects ? 'follow' : 'error',
 					})
 					if (!response.ok) throw new Error(`HTTP ${response.status}`)
 					return verifySigningKeysList(await readText(response), this.rootPublicKey)

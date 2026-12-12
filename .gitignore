@@ -64,3 +64,7 @@ data/
 .umbrel-dev
 jwt
 ./bin
+
+# Operator-supplied public fork policy staged in the release build overlay.
+/packages/os/overlay/etc/umbrel/update.json
+/packages/os/overlay/etc/umbrel/privatica-signing-keys.txt

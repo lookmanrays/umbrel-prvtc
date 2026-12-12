@@ -1,3 +1,4 @@
+import {lstat} from 'node:fs/promises'
 import process from 'node:process'
 
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
@@ -21,6 +22,10 @@ vi.mock('./release-signing.ts', async (importOriginal) => ({
 	downloadReleaseManifest: vi.fn(),
 }))
 vi.mock('node:timers/promises', () => ({setTimeout: vi.fn(async () => undefined)}))
+vi.mock('node:fs/promises', async (importOriginal) => ({
+	...(await importOriginal<typeof import('node:fs/promises')>()),
+	lstat: vi.fn(),
+}))
 
 const idle = {running: false, progress: 0, description: '', error: false as string | false}
 const latest = {available: true, version: '2.1.0', name: 'umbrelOS 2.1', releaseNotes: ''}
@@ -33,6 +38,7 @@ describe('umbreld update', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		vi.mocked(trpc.update.status.query).mockResolvedValue(idle)
 		vi.mocked(trpc.update.check.query).mockResolvedValue(latest)
+		vi.mocked(lstat).mockRejectedValue(Object.assign(new Error('No installed configuration'), {code: 'ENOENT'}))
 		process.exitCode = undefined
 	})
 
@@ -57,6 +63,15 @@ describe('umbreld update', () => {
 	)
 
 	describe('--skip-signature-check', () => {
+		test('a configured fork refuses the stock bypass before any installer or reboot', async () => {
+			runAs(0)
+			vi.mocked(lstat).mockResolvedValue({} as Awaited<ReturnType<typeof lstat>>)
+			await expect(updateCli(['--skip-signature-check', 'bundle.update'])).rejects.toThrow('configured fork')
+			expect(vi.mocked(lstat)).toHaveBeenCalledWith('/etc/umbrel/update.json')
+			expect(installUpdateBundle).not.toHaveBeenCalled()
+			expect(reboot).not.toHaveBeenCalled()
+		})
+
 		test('installs the bundle without verification as root, then reboots', async () => {
 			runAs(0)
 			await updateCli(['--skip-signature-check', '/tmp/umbrelos-amd64.update'])
@@ -129,10 +144,12 @@ describe('umbreld update', () => {
 			expect(trpc.update.install.mutate).not.toHaveBeenCalled()
 		})
 
-		test('installs the latest signed release through umbreld', async () => {
+		test('installs the exact signed release checked through umbreld', async () => {
+			const manifestHash = 'ab'.repeat(32)
+			vi.mocked(trpc.update.check.query).mockResolvedValue({...latest, manifestHash})
 			vi.mocked(trpc.update.install.mutate).mockResolvedValue(true)
 			await expect(updateCli([])).resolves.toBeUndefined()
-			expect(trpc.update.install.mutate).toHaveBeenCalledWith({releaseUrl: undefined})
+			expect(trpc.update.install.mutate).toHaveBeenCalledWith({releaseUrl: undefined, manifestHash})
 			expect(installUpdateBundle).not.toHaveBeenCalled()
 		})
 

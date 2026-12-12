@@ -101,6 +101,7 @@ export type SigningKeysList = {
 }
 export type ReleaseFile = {
 	sha256: string
+	size?: number
 	// The Rugix bundle hash of an update bundle
 	bundle?: string
 	// The Rugix boot flow and Debian architecture of the devices an update bundle is for
@@ -554,7 +555,7 @@ function decodeForkManifest(bytes: Uint8Array) {
 	}
 }
 
-export function verifyRelease(input: ReleaseSignatures & StockTrust & {manifest: string}) {
+export function verifyRelease(input: ReleaseSignatures & (StockTrust | ForkTrust) & {manifest: string}) {
 	return verifyReleaseWithPolicy(input)
 }
 
@@ -692,6 +693,7 @@ export function parseReleaseManifest(
 			details.filter((detail) => detail.startsWith(`${name}:`)).map((detail) => detail.slice(name.length + 1))
 		const [sha256] = values('sha256')
 		const [bundle] = values('bundle')
+		const [size] = values('size')
 		const [bootFlow] = values('boot-flow')
 		const [arch] = values('arch')
 		const [type] = values('type')
@@ -703,10 +705,11 @@ export function parseReleaseManifest(
 		) {
 			continue
 		}
-		const repeated = ['sha256', 'bundle', 'boot-flow', 'arch', 'type'].some((name) => values(name).length > 1)
+		const repeated = ['sha256', 'bundle', 'size', 'boot-flow', 'arch', 'type'].some((name) => values(name).length > 1)
 		if (Object.hasOwn(files, file) || repeated) throw fail('has an invalid file')
 		files[file] = {
 			sha256,
+			...(size && /^[1-9][0-9]*$/.test(size) && Number.isSafeInteger(Number(size)) ? {size: Number(size)} : {}),
 			...(bundle && {bundle}),
 			...(bootFlow && {bootFlow}),
 			...(arch && {arch}),
@@ -747,7 +750,14 @@ export function findUpdateBundle(release: ReleaseManifest, device: {bootFlow?: s
 	const found = Object.entries(release.files).find(
 		([, file]) => file.bundle && file.bootFlow === device.bootFlow && file.arch === device.arch,
 	)
-	return found && {name: found[0], sha256: found[1].sha256, bundleHash: found[1].bundle!}
+	return (
+		found && {
+			name: found[0],
+			sha256: found[1].sha256,
+			bundleHash: found[1].bundle!,
+			...(found[1].size !== undefined && {size: found[1].size}),
+		}
+	)
 }
 
 // The update script a device runs to install a release, if it has one: the first one in the manifest
@@ -812,13 +822,56 @@ export function releaseDirectoryUrl(url: string) {
 	return parsed.href
 }
 
-// A file from a release's directory, or undefined if it doesn't have it
-async function downloadReleaseFile(releaseUrl: string, file: string, userAgent: string) {
+// One transport for release metadata and streamed fork OTA assets.
+export async function fetchReleaseFile(releaseUrl: string, file: string, userAgent: string, signal: AbortSignal) {
 	const url = releaseFileUrl(releaseUrl, file)
-	const response = await fetch(url, {headers: {'User-Agent': userAgent}, signal: AbortSignal.timeout(60_000)})
+	const github = new URL(url).origin === 'https://github.com'
+	const options = {headers: {'User-Agent': userAgent}, signal}
+	let response = await fetch(url, {...options, ...(github && {credentials: 'omit', redirect: 'manual'})})
+	if (github && response.status === 302) {
+		const location = response.headers.get('location')
+		await response.body?.cancel()
+		const target = location && URL.parse(location)
+		if (
+			!target ||
+			target.origin !== 'https://release-assets.githubusercontent.com' ||
+			target.username ||
+			target.password ||
+			target.hash ||
+			!target.search ||
+			!/^\/github-production-release-asset\/[1-9]\d*\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
+				target.pathname,
+			)
+		) {
+			throw new ReleaseVerificationError('The release asset delivery location is invalid')
+		}
+		try {
+			response = await fetch(target.href, {...options, credentials: 'omit', redirect: 'error'})
+		} catch {
+			throw new UpdateError('The release asset could not be downloaded')
+		}
+	}
 	if (response.status === 404) return undefined
 	if (!response.ok) throw new Error(`Failed to download ${url}: HTTP ${response.status}`)
-	return readText(response)
+	return response
+}
+
+async function downloadReleaseFile(releaseUrl: string, file: string, userAgent: string) {
+	const response = await fetchReleaseFile(releaseUrl, file, userAgent, AbortSignal.timeout(60_000))
+	if (!response) return undefined
+	const github = new URL(releaseUrl).origin === 'https://github.com'
+	const bytes = await readBody(response).catch((error) => {
+		if (github) throw new UpdateError('The release asset could not be read')
+		throw error
+	})
+	if (file === MANIFEST_FILE) {
+		try {
+			return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
+		} catch {
+			throw new ReleaseVerificationError('The release manifest is not valid UTF-8')
+		}
+	}
+	return bytes.toString('utf8')
 }
 
 export async function downloadReleaseManifest(releaseUrl: string, userAgent: string) {
