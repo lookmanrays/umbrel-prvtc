@@ -4,10 +4,17 @@ import process from 'node:process'
 import arg from 'arg'
 import camelcaseKeys from 'camelcase-keys'
 
-import {cliClient} from './modules/cli-client.ts'
-import blacklistUas from './modules/blacklist-uas/blacklist-uas.ts'
+import type {UmbreldOptions} from './index.ts'
 
-import Umbreld, {type UmbreldOptions} from './index.ts'
+// Status stays independent of the legacy CLI's eager daemon client.
+if (process.argv[2] === 'fork-update') {
+	const {forkUpdateStatusCli} = await import('./modules/update/fork-update-status-cli.ts')
+	process.exit(await forkUpdateStatusCli(process.argv.slice(3)))
+}
+
+const {cliClient} = await import('./modules/cli-client.ts')
+const {default: blacklistUas} = await import('./modules/blacklist-uas/blacklist-uas.ts')
+const {default: Umbreld} = await import('./index.ts')
 
 // Blacklists uas drivers early in the boot process
 if (process.argv.includes('blacklist-uas')) {
