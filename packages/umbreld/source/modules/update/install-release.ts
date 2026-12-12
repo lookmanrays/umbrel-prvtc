@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import {lstat} from 'node:fs/promises'
+import {lstat, type FileHandle} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -38,11 +38,13 @@ export async function getDevice() {
 }
 
 // The caller supplies the selected signed entry and retains exclusive ownership
-// of the completed private spool until Rugix returns.
+// of the completed private spool until Rugix returns. If supplied, Rugix
+// inherits the operation lock across the handoff.
 export async function installVerifiedLocalBundle(
 	spoolDirectory: string,
 	bundle: NonNullable<ReturnType<typeof findUpdateBundle>>,
 	onProgress?: (progress: number) => void,
+	operationLock?: FileHandle,
 ) {
 	const {name, sha256, bundleHash} = bundle
 	if (!/^[A-Za-z0-9._+-]+$/.test(name) || name === '.' || name === '..') {
@@ -68,7 +70,7 @@ export async function installVerifiedLocalBundle(
 		) {
 			throw new ReleaseVerificationError('The update bundle changed during verification')
 		}
-		await installUpdateBundle(bundlePath, {bundleHash}, onProgress)
+		await installUpdateBundle(bundlePath, {bundleHash}, onProgress, operationLock)
 	} finally {
 		await file.close()
 	}
