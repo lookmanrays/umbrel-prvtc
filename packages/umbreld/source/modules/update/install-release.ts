@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import {lstat, type FileHandle} from 'node:fs/promises'
+import type {FileHandle} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -11,8 +11,8 @@ import fse from 'fs-extra'
 import {detectDevice} from '../system/system.ts'
 import {syncDirectory} from '../utilities/durable-filesystem.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
-import {openPrivateUpdateFile} from './private-update-files.ts'
 import {getBootFlow, installUpdateBundle} from './rugix.ts'
+import {assertVerifiedLocalBundleIdentity, openVerifiedLocalBundle} from './verified-local-bundle.ts'
 import {
 	MANIFEST_FILE,
 	ReleaseVerificationError,
@@ -46,30 +46,13 @@ export async function installVerifiedLocalBundle(
 	onProgress?: (progress: number) => void,
 	operationLock?: FileHandle,
 ) {
-	const {name, sha256, bundleHash} = bundle
-	if (!/^[A-Za-z0-9._+-]+$/.test(name) || name === '.' || name === '..') {
-		throw new ReleaseVerificationError('The signed update bundle filename is invalid')
-	}
-	const {file, stat: original, pathname: bundlePath} = await openPrivateUpdateFile(path.join(spoolDirectory, name))
+	const {bundleHash} = bundle
+	const opened = await openVerifiedLocalBundle(spoolDirectory, bundle)
+	const {file, pathname: bundlePath} = opened
 	try {
-		const hash = crypto.createHash('sha256')
-		for await (const chunk of file.createReadStream({autoClose: false})) hash.update(chunk)
-		if (hash.digest('hex') !== sha256) {
-			throw new ReleaseVerificationError("The update bundle doesn't match the signed release")
-		}
 		await file.sync()
 		await syncDirectory(path.dirname(bundlePath))
-
-		const current = await lstat(bundlePath, {bigint: true})
-		if (
-			current.dev !== original.dev ||
-			current.ino !== original.ino ||
-			current.size !== original.size ||
-			current.mtimeNs !== original.mtimeNs ||
-			current.ctimeNs !== original.ctimeNs
-		) {
-			throw new ReleaseVerificationError('The update bundle changed during verification')
-		}
+		await assertVerifiedLocalBundleIdentity(opened)
 		await installUpdateBundle(bundlePath, {bundleHash}, onProgress, operationLock)
 	} finally {
 		await file.close()
