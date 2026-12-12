@@ -819,6 +819,96 @@ describe('verifyRelease()', () => {
 		notesSignatures = await sign([alice, bob], {message: notesMessage})
 	})
 
+	describe('fork signing policy', () => {
+		const forkSigningPolicy = {rootPublicKey: rootKey.publicKey}
+		const approvedList = (root: RootKey, revokedReleases: {manifest: string}[] = []) =>
+			verifySigningKeysList(
+				createSigningKeysList({
+					date: '2026-10-22T17:45:23Z',
+					keys,
+					requiredSignatures: 2,
+					rootKey: root,
+					revokedReleases,
+				}),
+				root.publicKey,
+			)
+		let signingKeys: ReturnType<typeof approvedList>
+
+		beforeAll(() => {
+			signingKeys = approvedList(rootKey)
+		})
+
+		const verifyFork = (
+			manifestSignatures: {signatures: ReleaseSignature[]; rootSignatures: string[]},
+			{
+				list = signingKeys,
+				notes = {signatures: notesSignatures, rootSignatures: []},
+			}: {
+				list?: typeof signingKeys
+				notes?: {signatures: ReleaseSignature[]; rootSignatures: string[]}
+			} = {},
+		) =>
+			verifyRelease({
+				manifest: signedManifest,
+				manifestSignatures,
+				releaseNotes: signedNotes,
+				releaseNotesSignatures: notes,
+				signingKeys: list,
+				forkSigningPolicy,
+			})
+
+		test('uses the approved release signer quorum for the manifest and notes', async () => {
+			const manifest = {signatures: await sign([alice, bob]), rootSignatures: rootSignature(manifestMessage)}
+			const notes = {signatures: notesSignatures, rootSignatures: rootSignature(notesMessage)}
+			await expect(verifyFork(manifest, {notes})).resolves.toMatchObject({
+				signers: [keys[0], keys[1]],
+				signedByRootKey: false,
+				releaseNotes: signedNotes,
+				releaseNotesError: undefined,
+			})
+		})
+
+		test('rejects unsigned and root-only manifests', async () => {
+			for (const rootSignatures of [[], rootSignature(manifestMessage)]) {
+				await expect(verifyFork({signatures: [], rootSignatures})).rejects.toThrow("This release isn't signed")
+			}
+		})
+
+		test('requires distinct approved keys and takes the threshold from the signed list', async () => {
+			for (const signers of [[alice], [alice, alice], [alice, mallory]]) {
+				const manifest = {signatures: await sign(signers), rootSignatures: rootSignature(manifestMessage)}
+				await expect(verifyFork(manifest, {list: {...signingKeys, requiredSignatures: 1}})).rejects.toThrow(
+					'This release has 1 of the 2 signatures it needs from approved keys',
+				)
+			}
+		})
+
+		test('hides notes without a release signer quorum and preserves manifest acceptance', async () => {
+			const manifest = {signatures: await sign([alice, bob]), rootSignatures: []}
+			for (const signatures of [[], await sign([alice], {message: notesMessage})]) {
+				const release = await verifyFork(manifest, {notes: {signatures, rootSignatures: rootSignature(notesMessage)}})
+				expect(release.releaseNotes).toBe('')
+				expect(release.releaseNotesError).toBeInstanceOf(ReleaseVerificationError)
+			}
+		})
+
+		test('rejects another root even when it approved the same release signers', async () => {
+			const otherList = approvedList(createRootKey())
+			const manifest = {signatures: await sign([alice, bob]), rootSignatures: []}
+			await expect(verifyFork(manifest, {list: otherList})).rejects.toThrow('not valid for the configured fork root')
+		})
+
+		test('preserves revocations both in the signed list and in the resolved policy', async () => {
+			const manifest = {signatures: await sign([alice, bob]), rootSignatures: []}
+			const revokedReleases = [{manifest: sha256(signedManifest)}]
+			const signedRevocation = {...approvedList(rootKey, revokedReleases), revokedReleases: []}
+			const recordedRevocation = {...signingKeys, revokedReleases}
+			for (const list of [signedRevocation, recordedRevocation]) {
+				await expect(verifyFork(manifest, {list})).rejects.toThrow('has been revoked')
+			}
+		})
+	})
+
 	test('signs the manifest as it is, and the release notes with the version, as hardware wallets show them', () => {
 		expect(formatManifestMessage(signedManifest)).toBe(manifestMessage)
 		expect(formatReleaseNotesMessage('2.1.0', signedNotes)).toBe(notesMessage)

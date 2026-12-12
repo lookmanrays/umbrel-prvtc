@@ -486,13 +486,14 @@ export async function verifySignatures(
 	message: string,
 	{signatures, rootSignatures}: Signatures,
 	{keys, requiredSignatures, rootKey}: Pick<SigningKeysList, 'keys' | 'requiredSignatures' | 'rootKey'>,
+	allowRootSignature = true,
 ) {
-	if (rootSignatures.some((signature) => verifyBitcoinMessage(message, signature, rootKey))) {
+	if (allowRootSignature && rootSignatures.some((signature) => verifyBitcoinMessage(message, signature, rootKey))) {
 		return {signers: [] as SigningKey[], signedByRootKey: true}
 	}
 	if (signatures.length === 0) {
 		throw new ReleaseVerificationError(
-			rootSignatures.length > 0
+			allowRootSignature && rootSignatures.length > 0
 				? 'This release has an invalid signature from the root key'
 				: "This release isn't signed",
 		)
@@ -521,37 +522,64 @@ export async function verifySignatures(
 	return {signers, signedByRootKey: false}
 }
 
-// Check a release's manifest is signed, and that the list hasn't revoked it, then its release notes. Returns
-// the release, the keys that signed it, and its release notes if they're signed for it, or otherwise none
-// and why, since a release installs without its notes.
-export async function verifyRelease({
-	manifest,
-	manifestSignatures,
-	releaseNotes,
-	releaseNotesSignatures,
-	signingKeys,
-}: {
+type ReleaseVerificationKeys = Pick<SigningKeysList, 'keys' | 'requiredSignatures' | 'rootKey' | 'revokedReleases'>
+
+// Under the fork policy the configured root authorizes the list. Only approved
+// release signers can authorize release content.
+export type ForkReleaseSigningPolicy = {rootPublicKey: string}
+
+type ReleaseVerificationInput = {
 	manifest: string
 	manifestSignatures: Signatures
 	releaseNotes?: string
 	releaseNotesSignatures?: Signatures
-	signingKeys: Pick<SigningKeysList, 'keys' | 'requiredSignatures' | 'rootKey' | 'revokedReleases'>
-}) {
+} & (
+	| {signingKeys: ReleaseVerificationKeys; forkSigningPolicy?: undefined}
+	| {signingKeys: SigningKeysList; forkSigningPolicy: ForkReleaseSigningPolicy}
+)
+
+// Check a release's manifest is signed, and that the list hasn't revoked it, then its release notes. Returns
+// the release, the keys that signed it, and its release notes if they're signed for it, or otherwise none
+// and why, since a release installs without its notes.
+export async function verifyRelease(input: ReleaseVerificationInput) {
+	const {manifest, manifestSignatures, releaseNotes, releaseNotesSignatures, signingKeys, forkSigningPolicy} = input
 	// Signatures don't cover whitespace at the ends, since wallets can trim it, so a manifest has to be
 	// exactly its signed text and the newline it ends with. Anything else there would change what the device
 	// parses, or the hash a revocation matches, without breaking its signatures.
 	if (manifest !== `${formatManifestMessage(manifest)}\n`) {
 		throw new ReleaseVerificationError('The release manifest is malformed')
 	}
+	let approvedKeys = signingKeys
+	if (input.forkSigningPolicy !== undefined) {
+		const rootPublicKey = input.forkSigningPolicy?.rootPublicKey
+		if (!rootPublicKey || !/^0[23][0-9a-f]{64}$/i.test(rootPublicKey)) {
+			throw new ReleaseVerificationError('The configured fork root public key is invalid')
+		}
+		try {
+			// Bind eligibility and quorum to the signed bytes and the configured root.
+			approvedKeys = verifySigningKeysList(input.signingKeys.text, rootPublicKey)
+		} catch (cause) {
+			throw new ReleaseVerificationError('The approved signing keys list is not valid for the configured fork root', {
+				cause,
+			})
+		}
+	}
+	const allowRootSignature = forkSigningPolicy === undefined
 	const {signers, signedByRootKey} = await verifySignatures(
 		formatManifestMessage(manifest),
 		manifestSignatures,
-		signingKeys,
+		approvedKeys,
+		allowRootSignature,
 	)
 	// Only once it's verified, so errors don't repeat unsigned text
 	const release = parseReleaseManifest(manifest)
 	const hash = sha256(manifest).toString('hex')
-	if (signingKeys.revokedReleases.some((revoked) => revoked.manifest === hash)) {
+	const isRevoked = (revoked: RevokedRelease) => revoked.manifest === hash
+	// Previously recorded revocations can only narrow the current list's eligibility.
+	if (
+		approvedKeys.revokedReleases.some(isRevoked) ||
+		(approvedKeys !== signingKeys && signingKeys.revokedReleases.some(isRevoked))
+	) {
 		throw new ReleaseVerificationError(`umbrelOS ${release.version} has been revoked`)
 	}
 
@@ -562,7 +590,8 @@ export async function verifyRelease({
 		await verifySignatures(
 			formatReleaseNotesMessage(release.version, releaseNotes),
 			releaseNotesSignatures,
-			signingKeys,
+			approvedKeys,
+			allowRootSignature,
 		)
 		// Only what was signed, without the whitespace at the end that signatures don't cover
 		notes = releaseNotes.replace(/[\x00-\x20]+$/, '')
