@@ -1,10 +1,10 @@
 import {randomUUID} from 'node:crypto'
-import {readFile} from 'node:fs/promises'
 import path from 'node:path'
 
 import {z} from 'zod'
 
 import {writeFileDurably} from '../utilities/durable-filesystem.ts'
+import {readPrivateUpdateFile} from './private-update-files.ts'
 import {
 	newestSigningKeysList,
 	parseSigningKeysList,
@@ -84,7 +84,7 @@ export class ForkSigningPolicyStore {
 		let record: PolicyRecord
 		let accepted: SigningKeysList
 		try {
-			record = recordSchema.parse(JSON.parse(await readFile(this.#filePath, 'utf8')))
+			record = recordSchema.parse(JSON.parse(await readPrivateUpdateFile(this.#filePath)))
 			accepted = verifySigningKeysList(record.signingKeysList, this.#rootPublicKey)
 			const known = new Set(record.revokedDigests)
 			if (accepted.revokedReleases.some(({manifest}) => !known.has(manifest))) {
@@ -105,7 +105,7 @@ export class ForkSigningPolicyStore {
 	}
 
 	async #checkReadback(expected: string) {
-		if ((await readFile(this.#filePath, 'utf8')) !== expected) {
+		if ((await readPrivateUpdateFile(this.#filePath)) !== expected) {
 			throw new Error('The fork signing policy changed during refresh')
 		}
 	}

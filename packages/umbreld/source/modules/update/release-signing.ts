@@ -449,6 +449,18 @@ export function formatSignatureFile({
 	return [formatSignedBlock(SIGNATURES_HEADER, {rootSignatures, signatures}), formatBlocks(listBlocks)].join('\n')
 }
 
+function signaturesFromBlocks(blocks: string[][]): Signatures {
+	const signaturesBlock = blocks.find(([header]) => header === SIGNATURES_HEADER)
+	if (!signaturesBlock) return {signatures: [], rootSignatures: []}
+	const {signatures, rootSignatures} = parseSignedBlock(signaturesBlock)
+	return {signatures, rootSignatures}
+}
+
+// Inspect release signatures against a previously accepted policy snapshot.
+export function readReleaseSignatures(text: string): Signatures {
+	return signaturesFromBlocks(parseBlocks(text, {lenient: true})!)
+}
+
 // Read a signature file, manifest.txt.sig or release-notes.md.sig: each signer's signature under the name
 // of the approved key it's from, or in an emergency, like every signing key being lost, the root key's
 // signature, then the approved signing keys list the signers were approved by.
@@ -464,10 +476,7 @@ export function formatSignatureFile({
 // signers. Blocks this doesn't recognise, or can't read, are left for later formats.
 export function readSignatureFile(text: string, rootPublicKey = ROOT_PUBLIC_KEY) {
 	const blocks = parseBlocks(text, {lenient: true})!
-	const signaturesBlock = blocks.find(([header]) => header === SIGNATURES_HEADER)
-	const {signatures, rootSignatures} = signaturesBlock
-		? parseSignedBlock(signaturesBlock)
-		: {signatures: [] as ReleaseSignature[], rootSignatures: [] as string[]}
+	const {signatures, rootSignatures} = signaturesFromBlocks(blocks)
 	const keysBlock = blocks.find(([header]) => header === SIGNING_KEYS_HEADER)
 	const listBlocks = keysBlock ? [keysBlock] : []
 

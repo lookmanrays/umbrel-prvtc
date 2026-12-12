@@ -1,10 +1,13 @@
+import {createHash} from 'node:crypto'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import {fileURLToPath} from 'node:url'
 
+import {execa} from 'execa'
 import semver from 'semver'
-import {afterAll, beforeAll, describe, expect, test} from 'vitest'
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, test} from 'vitest'
 
 import {
 	BUNDLED_SIGNING_KEYS_PATH,
@@ -44,6 +47,164 @@ import {
 	shellQuote,
 	showHidden,
 } from './release-signing.ts'
+
+describe('release-signing verify with a fork profile', () => {
+	const root = createRootKey()
+	const otherRoot = createRootKey()
+	const signer = createSigningKey('fixture-signer')
+	const otherSigner = createSigningKey('other-fixture-signer')
+	const manifest = createManifest('2.1.0')
+	const notes = 'Fixture release notes'
+	const signedList = (rootKey = root, key = signer, date = '2026-10-22T00:00:00Z') =>
+		createSigningKeysList({date, keys: [signingKey(key)], rootKey})
+	const policyList = signedList()
+	const tool = fileURLToPath(new URL('../../../scripts/release-signing', import.meta.url))
+	const blockFetch = `--import=data:text/javascript,${encodeURIComponent('globalThis.fetch = () => process.exit(90)')}`
+	let directory: string
+	let profile: string
+	let configFile: string
+	let policy: string
+	let release: string
+
+	const run = (...args: string[]) => execa(tool, args, {env: {NODE_OPTIONS: blockFetch}, reject: false})
+	const verify = () => run('verify', release, '--fork-profile', profile)
+	const savePolicy = (revokedDigests: string[] = [], refreshPending = false, signingKeysList = policyList) =>
+		fs.writeFile(policy, JSON.stringify({version: 1, signingKeysList, revokedDigests, refreshPending}), {mode: 0o600})
+	const saveRelease = async ({
+		signingKeysList = policyList,
+		signers = [signer],
+		rootKey,
+	}: {signingKeysList?: string; signers?: SignerKey[]; rootKey?: typeof root} = {}) => {
+		const {manifestSignature, releaseNotesSignature} = await signRelease(manifest, {
+			signingKeysList,
+			signers,
+			rootKey,
+			releaseNotes: notes,
+		})
+		await fs.writeFile(path.join(release, 'manifest.txt.sig'), manifestSignature)
+		await fs.writeFile(path.join(release, 'release-notes.md.sig'), releaseNotesSignature)
+	}
+
+	beforeEach(async () => {
+		directory = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'release-snapshot-'))
+		profile = path.join(directory, 'profile')
+		configFile = path.join(profile, 'profile.json')
+		const trust = path.join(profile, 'trust')
+		policy = path.join(trust, 'fork-signing-policy.json')
+		release = path.join(directory, 'release')
+		await fs.mkdir(profile, {mode: 0o700})
+		await fs.mkdir(trust, {mode: 0o700})
+		await fs.mkdir(release)
+		await fs.writeFile(configFile, JSON.stringify({version: 1, rootPublicKey: root.publicKey}), {mode: 0o600})
+		await fs.writeFile(path.join(release, 'manifest.txt'), manifest)
+		await fs.writeFile(path.join(release, 'release-notes.md'), notes)
+		await savePolicy()
+		await saveRelease()
+	})
+
+	afterEach(async () => {
+		await fs.rm(directory, {recursive: true, force: true})
+	})
+
+	test('verifies against the saved fork list without refreshing or writing policy', async () => {
+		await saveRelease({signingKeysList: signedList(root, otherSigner, '2026-10-23T00:00:00Z')})
+		const before = await fs.readFile(policy)
+		const result = await verify()
+		expect(result.exitCode).toBe(0)
+		expect(result.stdout).toContain('saved fork policy snapshot for inspection only')
+		expect(result.stdout).toContain('fixture-signer')
+		expect(result.stdout).toContain('Its release notes are signed')
+		expect(result.stdout).toContain('2026-10-22T00:00:00.000Z')
+		expect(await fs.readFile(policy)).toEqual(before)
+		expect(await fs.readdir(path.dirname(policy))).toEqual(['fork-signing-policy.json'])
+	})
+
+	test('rejects root-only release signatures and a signer approved only by carried policy', async () => {
+		await saveRelease({signers: [], rootKey: root})
+		await expect(verify()).resolves.toMatchObject({exitCode: 1, stderr: expect.stringContaining("isn't signed")})
+		await saveRelease({signers: [otherSigner], signingKeysList: signedList(root, otherSigner, '2026-10-23T00:00:00Z')})
+		await expect(verify()).resolves.toMatchObject({exitCode: 1, stderr: expect.stringContaining("isn't approved")})
+	})
+
+	test('requires the saved quorum for both the manifest and release notes', async () => {
+		const signingKeysList = createSigningKeysList({
+			date: '2026-10-22T00:00:00Z',
+			keys: [signingKey(signer), signingKey(otherSigner)],
+			rootKey: root,
+			requiredSignatures: 2,
+		})
+		await savePolicy([], false, signingKeysList)
+		await saveRelease({signingKeysList})
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('1 of the 2 signatures'),
+		})
+
+		const shortNotes = await fs.readFile(path.join(release, 'release-notes.md.sig'))
+		await saveRelease({signingKeysList, signers: [signer, otherSigner]})
+		await fs.writeFile(path.join(release, 'release-notes.md.sig'), shortNotes)
+		const result = await verify()
+		expect(result.exitCode).toBe(0)
+		expect(result.stdout).toContain('Release notes could not be verified')
+		expect(result.stdout).toContain('1 of the 2 signatures')
+		expect(result.stdout).not.toContain('Its release notes are signed')
+	})
+
+	test('refuses unavailable, unresolved or foreign-root policy without using release-carried keys', async () => {
+		await fs.unlink(policy)
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('unavailable or invalid'),
+		})
+		await savePolicy([], true)
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('refresh is unresolved'),
+		})
+		await savePolicy([], false, signedList(otherRoot))
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('unavailable or invalid'),
+		})
+	})
+
+	test('enforces accumulated revocations from the saved policy', async () => {
+		await savePolicy([createHash('sha256').update(manifest).digest('hex')])
+		await expect(verify()).resolves.toMatchObject({exitCode: 1, stderr: expect.stringContaining('has been revoked')})
+	})
+
+	test('rejects an invalid profile and files outside the private namespace', async () => {
+		await fs.writeFile(configFile, JSON.stringify({version: 2, rootPublicKey: root.publicKey}))
+		await expect(verify()).resolves.toMatchObject({exitCode: 1})
+		await fs.writeFile(configFile, JSON.stringify({version: 1, rootPublicKey: root.publicKey}))
+		await fs.chmod(configFile, 0o644)
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('not a private regular file'),
+		})
+		await fs.chmod(configFile, 0o600)
+		const moved = path.join(directory, 'policy.json')
+		await fs.rename(policy, moved)
+		await fs.symlink(moved, policy)
+		await expect(verify()).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('unavailable or invalid'),
+		})
+	})
+
+	test('refuses network input and rejects mutating commands before dispatch', async () => {
+		await expect(run('verify', 'https://example.invalid/release', '--fork-profile', profile)).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('only local release metadata'),
+		})
+		const output = path.join(directory, 'out')
+		await expect(run('sync', '--output', output, '--fork-profile', profile)).resolves.toMatchObject({
+			exitCode: 1,
+			stderr: expect.stringContaining('only supported for read-only verification'),
+		})
+		await expect(fs.stat(output)).rejects.toMatchObject({code: 'ENOENT'})
+	})
+})
 
 // Signing a release that needs more than one signer, one signer at a time
 describe('addReleaseSignature()', () => {
