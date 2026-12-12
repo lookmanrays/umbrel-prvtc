@@ -51,16 +51,28 @@ const tagMetadata = (version: string) =>
 	`https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(version)}`
 
 const files = new Map<string, () => Response>()
+const advertised = new Map<string, ReturnType<typeof receipt>[]>()
 const serve = (url: string, text: string) => files.set(url, () => new Response(text))
 const fetchFixture = vi.fn(async (url: string, options: RequestInit) => {
-	expect(options.redirect).toBe('error')
 	const key = new URL(url)
+	expect(options.redirect).toBe(key.origin === 'https://github.com' ? 'manual' : 'error')
+	expect(options.credentials).toBe('omit')
 	if (key.origin === 'https://raw.githubusercontent.com') key.search = ''
 	const response = files.get(key.href)
 	if (!response) throw new Error('Unexpected fixture request')
 	return response()
 })
 const requested = () => fetchFixture.mock.calls.map(([url]) => url)
+
+function receipt(version: string, name: string, body: string | Uint8Array) {
+	const bytes = typeof body === 'string' ? Buffer.from(body) : body
+	return {
+		name,
+		size: bytes.length,
+		digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+		browser_download_url: assetDirectory(version) + name,
+	}
+}
 
 function updater(overrides: Partial<ForkFeedProfile> = {}, version = installed) {
 	const logger = {log: vi.fn(), error: vi.fn(), createChildLogger: () => logger}
@@ -83,6 +95,7 @@ function metadata(version: string) {
 		immutable: true,
 		assets: [
 			{name: artifact, size: 12, digest: `sha256:${digest}`, browser_download_url: assetDirectory(version) + artifact},
+			...(advertised.get(version) ?? []),
 		],
 	}
 }
@@ -127,16 +140,24 @@ async function offer(
 	})
 	const directory = assetDirectory(version)
 	serve(pointers[channel], JSON.stringify({releaseUrl: directory, name: 'Unsigned pointer name'}))
+	const resources = {
+		'manifest.txt': manifest,
+		'manifest.txt.sig': manifestSignature,
+		'release-notes.md': notes,
+		'release-notes.md.sig': releaseNotesSignature,
+	}
+	advertised.set(
+		version,
+		Object.entries(resources).map(([name, body]) => receipt(version, name, body)),
+	)
 	serve(tagMetadata(version), JSON.stringify(metadata(version)))
-	serve(directory + 'manifest.txt', manifest)
-	serve(directory + 'manifest.txt.sig', manifestSignature)
-	serve(directory + 'release-notes.md', notes)
-	serve(directory + 'release-notes.md.sig', releaseNotesSignature)
+	for (const [name, body] of Object.entries(resources)) serve(directory + name, body)
 	return createHash('sha256').update(Buffer.from(manifest, 'utf8')).digest('hex')
 }
 
 beforeEach(() => {
 	files.clear()
+	advertised.clear()
 	fetchFixture.mockClear()
 	vi.stubGlobal('fetch', fetchFixture)
 	vi.mocked(getDevice).mockResolvedValue({bootFlow: 'grub', arch: 'amd64'})
@@ -237,18 +258,114 @@ test('rejects unavailable fork trust, an unqualified pointer, and unsupported pl
 	expect(fetchFixture).not.toHaveBeenCalled()
 })
 
-test('requires immutable tag metadata before fetching signed assets and refuses unqualified redirects', async () => {
+test('requires immutable tag metadata before fetching signed assets', async () => {
 	await offer(stableVersion, 'stable')
 	serve(tagMetadata(stableVersion), JSON.stringify({...metadata(stableVersion), immutable: false}))
 	await expect(updater().checkUpdate()).rejects.toThrow('immutability could not be established')
 	expect(requested()).toHaveLength(2)
-	serve(tagMetadata(stableVersion), JSON.stringify(metadata(stableVersion)))
-	files.set(
-		assetDirectory(stableVersion) + 'manifest.txt',
-		() => new Response(null, {status: 302, headers: {Location: 'https://example.invalid/asset'}}),
+})
+
+const manifestUrl = assetDirectory(stableVersion) + 'manifest.txt'
+const cdnHost = 'release-assets.githubusercontent.com'
+const cdnPath = '/github-production-release-asset/42/12345678-9abc-4def-8123-456789abcdef'
+const deliveryUrl = `https://${cdnHost}${cdnPath}?fixture=delivery`
+const redirect = (from: string, to: string, status = 302) =>
+	files.set(from, () => new Response(null, {status, headers: {Location: to}}))
+
+test('follows one release asset redirect with the same deadline and no forwarded headers', async () => {
+	const hash = await offer(stableVersion, 'stable')
+	files.set(deliveryUrl, files.get(manifestUrl)!)
+	redirect(manifestUrl, deliveryUrl)
+	await expect(updater().checkUpdate()).resolves.toMatchObject({available: true, manifestHash: hash})
+
+	const first = fetchFixture.mock.calls.find(([url]) => url === manifestUrl)?.[1]
+	const next = fetchFixture.mock.calls.find(([url]) => url === deliveryUrl)?.[1]
+	expect(first?.signal).toBeInstanceOf(AbortSignal)
+	expect(next).toEqual({signal: first?.signal, credentials: 'omit', redirect: 'error'})
+	expect(requested().filter((url) => url === deliveryUrl)).toHaveLength(1)
+	expect(requested()).not.toContain(assetDirectory(stableVersion) + artifact)
+})
+
+test.each([
+	['host', 'https://example.invalid' + cdnPath + '?fixture=delivery', 302],
+	['scheme', 'http://' + cdnHost + cdnPath + '?fixture=delivery', 302],
+	['port', 'https://' + cdnHost + ':444' + cdnPath + '?fixture=delivery', 302],
+	['user info', 'https://fixture-user@' + cdnHost + cdnPath + '?fixture=delivery', 302],
+	['route', 'https://' + cdnHost + '/other?fixture=delivery', 302],
+	['missing query', 'https://' + cdnHost + cdnPath, 302],
+	['status', deliveryUrl, 301],
+] as const)('rejects an unqualified asset redirect %s without following it', async (_label, target, status) => {
+	await offer(stableVersion, 'stable')
+	redirect(manifestUrl, target, status)
+	await expect(updater().checkUpdate()).rejects.toThrow('asset could not be downloaded')
+	expect(requested()).not.toContain(target)
+})
+
+test('rejects a second redirect from the release asset delivery host', async () => {
+	await offer(stableVersion, 'stable')
+	const next = deliveryUrl + '&next=fixture'
+	redirect(manifestUrl, deliveryUrl)
+	redirect(deliveryUrl, next)
+	await expect(updater().checkUpdate()).rejects.toThrow('asset could not be downloaded')
+	expect(requested()).toContain(deliveryUrl)
+	expect(requested()).not.toContain(next)
+})
+
+test.each([pointers.stable, tagMetadata(stableVersion)])(
+	'keeps redirects disabled for discovery or release API metadata',
+	async (url) => {
+		await offer(stableVersion, 'stable')
+		redirect(url, deliveryUrl)
+		await expect(updater().checkUpdate()).rejects.toThrow('delivery location could not be established')
+		expect(requested()).not.toContain(deliveryUrl)
+		expect(requested()).not.toContain(manifestUrl)
+	},
+)
+
+test('requires unique immutable receipts before requesting release metadata assets', async () => {
+	await offer(stableVersion, 'stable')
+	const base = metadata(stableVersion)
+	const manifest = base.assets.find(({name}) => name === 'manifest.txt')!
+	const remaining = base.assets.filter(({name}) => name !== manifest.name)
+	for (const entries of [[], [manifest, manifest], [{...manifest, digest: null}]]) {
+		serve(tagMetadata(stableVersion), JSON.stringify({...base, assets: [...remaining, ...entries]}))
+		await expect(updater().checkUpdate()).rejects.toThrow(/immutable/)
+		expect(requested()).not.toContain(manifestUrl)
+	}
+})
+
+test('checks delivered bytes against immutable size and digest without exposing the delivery URL', async () => {
+	await offer(stableVersion, 'stable')
+	const {size} = metadata(stableVersion).assets.find(({name}) => name === 'manifest.txt')!
+	redirect(manifestUrl, deliveryUrl)
+	serve(deliveryUrl, 'x'.repeat(size))
+	await expect(updater().checkUpdate()).rejects.toThrow('downloaded fork asset does not match')
+	files.set(deliveryUrl, () => {
+		const oversized = new Response('x'.repeat(size + 1))
+		Object.defineProperty(oversized, 'url', {value: deliveryUrl})
+		return oversized
+	})
+	try {
+		await updater().checkUpdate()
+		throw new Error('Expected asset rejection')
+	} catch (error) {
+		expect(String(error)).toContain('asset could not be downloaded')
+		expect(String(error)).not.toContain('fixture=delivery')
+	}
+})
+
+test('keeps release notes optional when the immutable release does not list them', async () => {
+	await offer(stableVersion, 'stable')
+	const base = metadata(stableVersion)
+	serve(
+		tagMetadata(stableVersion),
+		JSON.stringify({
+			...base,
+			assets: base.assets.filter(({name}) => !name.startsWith('release-notes.')),
+		}),
 	)
-	await expect(updater().checkUpdate()).rejects.toThrow('delivery location could not be established')
-	expect(requested().some((url) => url.startsWith('https://example.invalid/'))).toBe(false)
+	await expect(updater().checkUpdate()).resolves.toMatchObject({available: true, releaseNotes: ''})
+	expect(requested()).not.toContain(assetDirectory(stableVersion) + 'release-notes.md')
 })
 
 test('requires matching signed name, size and digest for the selected immutable asset', async () => {
@@ -259,7 +376,10 @@ test('requires matching signed name, size and digest for the selected immutable 
 		{digest: 'sha256:' + '12'.repeat(32)},
 		{browser_download_url: 'https://example.invalid/asset'},
 	]) {
-		serve(tagMetadata(stableVersion), JSON.stringify({...base, assets: [{...base.assets[0], ...change}]}))
+		serve(
+			tagMetadata(stableVersion),
+			JSON.stringify({...base, assets: [{...base.assets[0], ...change}, ...base.assets.slice(1)]}),
+		)
 		await expect(updater().checkUpdate()).rejects.toThrow('immutable fork asset does not match')
 	}
 })
@@ -294,7 +414,10 @@ test.each(['encoded', 'literal'])('preserves signed build identity with the %s t
 		const original = metadata(version)
 		serve(
 			tagMetadata(version),
-			JSON.stringify({...original, assets: [{...original.assets[0], browser_download_url: releaseUrl + artifact}]}),
+			JSON.stringify({
+				...original,
+				assets: original.assets.map((asset) => ({...asset, browser_download_url: releaseUrl + asset.name})),
+			}),
 		)
 	}
 	await expect(updater({}, running).checkUpdate()).resolves.toMatchObject({
@@ -330,6 +453,17 @@ test('does not offer a differently identified build at equal precedence', async 
 
 test('rejects inert malformed UTF-8 before interpreting the manifest', async () => {
 	await offer(stableVersion, 'stable')
-	files.set(assetDirectory(stableVersion) + 'manifest.txt', () => new Response(Uint8Array.of(0xc3)))
+	const malformed = Uint8Array.of(0xc3)
+	const base = metadata(stableVersion)
+	serve(
+		tagMetadata(stableVersion),
+		JSON.stringify({
+			...base,
+			assets: base.assets.map((asset) =>
+				asset.name === 'manifest.txt' ? receipt(stableVersion, asset.name, malformed) : asset,
+			),
+		}),
+	)
+	files.set(assetDirectory(stableVersion) + 'manifest.txt', () => new Response(malformed))
 	await expect(updater().checkUpdate()).rejects.toThrow('manifest is not valid UTF-8')
 })
