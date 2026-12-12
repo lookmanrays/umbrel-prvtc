@@ -1,11 +1,9 @@
-import {createHash} from 'node:crypto'
 import path from 'node:path'
 
 import {z} from 'zod'
 
-import {ForkSigningPolicyStore} from './fork-signing-policy-store.ts'
-import {openPrivateUpdateFile} from './private-update-files.ts'
-import {UpdateError} from './release-signing.ts'
+import {readPrivateUpdateFile} from './private-update-files.ts'
+import {verifySigningKeysList, type SigningKeysList} from './release-signing.ts'
 
 const profileSchema = z
 	.object({
@@ -14,36 +12,35 @@ const profileSchema = z
 	})
 	.strict()
 
-// Read the last resolved fork snapshot for diagnostics. Freshness, verified
-// persistence and the operation lock belong to the updater's mutation boundary.
-export function readForkTrustSnapshot(profileDirectory: string) {
-	return readSnapshot(profileDirectory)
-}
+const recordSchema = z
+	.object({
+		version: z.literal(1),
+		signingKeysList: z.string().min(1),
+		revokedDigests: z.array(z.string().regex(/^[0-9a-f]{64}$/)),
+		refreshPending: z.boolean(),
+	})
+	.strict()
 
-// Supplied by the installed enrollment authority, independently of release
-// inputs and the contents of the protected profile directory.
-export type EnrolledForkProfile = Readonly<{directory: string; profileSha256: string}>
-
-export function readEnrolledForkTrustSnapshot(profile: EnrolledForkProfile | undefined) {
-	if (!profile || !path.isAbsolute(profile.directory) || !/^[0-9a-f]{64}$/.test(profile.profileSha256)) {
-		throw new UpdateError('The enrolled fork trust profile is unavailable')
-	}
-	return readSnapshot(profile.directory, profile.profileSha256)
-}
-
-async function readSnapshot(profileDirectory: string, enrolledDigest?: string) {
-	const {file} = await openPrivateUpdateFile(path.join(profileDirectory, 'profile.json'))
-	let bytes: Buffer
+// Compatibility for release-signing's offline --fork-profile diagnostic.
+export async function readForkTrustSnapshot(profileDirectory: string) {
+	const profile = await readPrivateUpdateFile(path.join(profileDirectory, 'profile.json'))
+	const forkSigningPolicy = profileSchema.parse(JSON.parse(profile))
+	let record: z.infer<typeof recordSchema>
+	let signingKeys: SigningKeysList
 	try {
-		bytes = await file.readFile()
-	} finally {
-		await file.close()
+		const text = await readPrivateUpdateFile(path.join(profileDirectory, 'trust', 'fork-signing-policy.json'))
+		record = recordSchema.parse(JSON.parse(text))
+		signingKeys = verifySigningKeysList(record.signingKeysList, forkSigningPolicy.rootPublicKey)
+		const known = new Set(record.revokedDigests)
+		if (signingKeys.revokedReleases.some(({manifest}) => !known.has(manifest))) {
+			throw new Error('The fork policy record omits a signed revocation')
+		}
+	} catch (cause) {
+		throw new Error('The fork signing policy is unavailable or invalid', {cause})
 	}
-	if (enrolledDigest !== undefined && createHash('sha256').update(bytes).digest('hex') !== enrolledDigest) {
-		throw new UpdateError('The fork trust profile does not match enrollment')
+	if (record.refreshPending) throw new Error('The fork signing policy refresh is unresolved')
+	return {
+		forkSigningPolicy: {rootPublicKey: forkSigningPolicy.rootPublicKey},
+		signingKeys: {...signingKeys, revokedReleases: record.revokedDigests.map((manifest) => ({manifest}))},
 	}
-	const {rootPublicKey} = profileSchema.parse(JSON.parse(bytes.toString('utf8')))
-	const forkSigningPolicy = {rootPublicKey}
-	const signingKeys = await new ForkSigningPolicyStore(path.join(profileDirectory, 'trust'), forkSigningPolicy).get()
-	return {forkSigningPolicy, signingKeys}
 }

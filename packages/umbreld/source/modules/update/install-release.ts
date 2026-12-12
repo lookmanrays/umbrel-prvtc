@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import type {FileHandle} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -9,10 +8,8 @@ import {$} from 'execa'
 import fse from 'fs-extra'
 
 import {detectDevice} from '../system/system.ts'
-import {syncDirectory} from '../utilities/durable-filesystem.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
 import {getBootFlow, installUpdateBundle} from './rugix.ts'
-import {assertVerifiedLocalBundleIdentity, openVerifiedLocalBundle} from './verified-local-bundle.ts'
 import {
 	MANIFEST_FILE,
 	ReleaseVerificationError,
@@ -35,28 +32,6 @@ export const getArch = () => (({x64: 'amd64', arm64: 'arm64'}) as Record<string,
 // The boot flow and architecture that pick what a device installs from a release
 export async function getDevice() {
 	return {bootFlow: await getBootFlow(), arch: getArch()}
-}
-
-// The caller supplies the selected signed entry and retains exclusive ownership
-// of the completed private spool until Rugix returns. If supplied, Rugix
-// inherits the operation lock across the handoff.
-export async function installVerifiedLocalBundle(
-	spoolDirectory: string,
-	bundle: NonNullable<ReturnType<typeof findUpdateBundle>>,
-	onProgress?: (progress: number) => void,
-	operationLock?: FileHandle,
-) {
-	const {bundleHash} = bundle
-	const opened = await openVerifiedLocalBundle(spoolDirectory, bundle)
-	const {file, pathname: bundlePath} = opened
-	try {
-		await file.sync()
-		await syncDirectory(path.dirname(bundlePath))
-		await assertVerifiedLocalBundleIdentity(opened)
-		await installUpdateBundle(bundlePath, {bundleHash}, onProgress, operationLock)
-	} finally {
-		await file.close()
-	}
 }
 
 // Install a release on this device, ready to boot into on the next restart. The device installs the

@@ -554,7 +554,7 @@ function decodeForkManifest(bytes: Uint8Array) {
 	}
 }
 
-export function verifyRelease(input: ReleaseSignatures & StockTrust & {manifest: string}) {
+export function verifyRelease(input: ReleaseSignatures & (StockTrust | ForkTrust) & {manifest: string}) {
 	return verifyReleaseWithPolicy(input)
 }
 
@@ -815,10 +815,46 @@ export function releaseDirectoryUrl(url: string) {
 // A file from a release's directory, or undefined if it doesn't have it
 async function downloadReleaseFile(releaseUrl: string, file: string, userAgent: string) {
 	const url = releaseFileUrl(releaseUrl, file)
-	const response = await fetch(url, {headers: {'User-Agent': userAgent}, signal: AbortSignal.timeout(60_000)})
+	const github = new URL(url).origin === 'https://github.com'
+	const options = {headers: {'User-Agent': userAgent}, signal: AbortSignal.timeout(60_000)}
+	let response = await fetch(url, {...options, ...(github && {credentials: 'omit', redirect: 'manual'})})
+	if (github && response.status === 302) {
+		const location = response.headers.get('location')
+		await response.body?.cancel()
+		const target = location && URL.parse(location)
+		if (
+			!target ||
+			target.origin !== 'https://release-assets.githubusercontent.com' ||
+			target.username ||
+			target.password ||
+			target.hash ||
+			!target.search ||
+			!/^\/github-production-release-asset\/[1-9]\d*\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(
+				target.pathname,
+			)
+		) {
+			throw new ReleaseVerificationError('The release asset delivery location is invalid')
+		}
+		try {
+			response = await fetch(target.href, {...options, credentials: 'omit', redirect: 'error'})
+		} catch {
+			throw new UpdateError('The release asset could not be downloaded')
+		}
+	}
 	if (response.status === 404) return undefined
 	if (!response.ok) throw new Error(`Failed to download ${url}: HTTP ${response.status}`)
-	return readText(response)
+	const bytes = await readBody(response).catch((error) => {
+		if (github) throw new UpdateError('The release asset could not be read')
+		throw error
+	})
+	if (file === MANIFEST_FILE) {
+		try {
+			return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
+		} catch {
+			throw new ReleaseVerificationError('The release manifest is not valid UTF-8')
+		}
+	}
+	return bytes.toString('utf8')
 }
 
 export async function downloadReleaseManifest(releaseUrl: string, userAgent: string) {
