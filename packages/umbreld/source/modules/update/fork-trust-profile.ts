@@ -3,7 +3,7 @@ import path from 'node:path'
 import {z} from 'zod'
 
 import {ForkSigningPolicyStore} from './fork-signing-policy-store.ts'
-import {checkPrivateUpdateDirectory, readPrivateUpdateFile} from './private-update-files.ts'
+import {readPrivateUpdateFile} from './private-update-files.ts'
 
 const profileSchema = z
 	.object({
@@ -15,12 +15,10 @@ const profileSchema = z
 // Read the last resolved fork snapshot for diagnostics. Freshness, verified
 // persistence and the operation lock belong to the updater's mutation boundary.
 export async function readForkTrustSnapshot(profileDirectory: string) {
-	const directory = await checkPrivateUpdateDirectory(profileDirectory)
 	const {rootPublicKey} = profileSchema.parse(
-		JSON.parse(await readPrivateUpdateFile(path.join(directory, 'profile.json'))),
+		JSON.parse(await readPrivateUpdateFile(path.join(profileDirectory, 'profile.json'))),
 	)
-	const namespace = await checkPrivateUpdateDirectory(path.join(directory, 'trust'))
 	const forkSigningPolicy = {rootPublicKey}
-	const signingKeys = await new ForkSigningPolicyStore(namespace, forkSigningPolicy).get()
+	const signingKeys = await new ForkSigningPolicyStore(path.join(profileDirectory, 'trust'), forkSigningPolicy).get()
 	return {forkSigningPolicy, signingKeys}
 }

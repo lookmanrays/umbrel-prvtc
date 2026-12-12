@@ -48,7 +48,39 @@ import {
 	showHidden,
 } from './release-signing.ts'
 
-describe('release-signing verify with a fork profile', () => {
+const releaseSigningTool = fileURLToPath(new URL('../../../scripts/release-signing', import.meta.url))
+const blockFetch = `--import=data:text/javascript,${encodeURIComponent('globalThis.fetch = () => process.exit(90)')}`
+const runForkCommand = (...args: string[]) =>
+	execa(releaseSigningTool, args, {env: {NODE_OPTIONS: blockFetch}, reject: false})
+
+test('release-signing refuses a fork profile outside the supported filesystem boundary', async () => {
+	const linux = process.platform === 'linux'
+	// procfs is an existing unsupported mount. The probe never opens or changes a policy file there.
+	const profile = linux ? '/proc' : '/unused-fork-profile'
+	await expect(runForkCommand('verify', '/unused-release', '--fork-profile', profile)).resolves.toMatchObject({
+		exitCode: 1,
+		stderr: expect.stringContaining(linux ? 'require an ext-family or tmpfs filesystem' : 'require Linux'),
+	})
+})
+
+test('release-signing verifies an archived upstream release with ordinary stock trust', async () => {
+	const release = await fs.mkdtemp(path.join(os.tmpdir(), 'stock-release-'))
+	try {
+		for (const name of ['manifest.txt', 'manifest.txt.sig', 'release-notes.md', 'release-notes.md.sig']) {
+			await fs.copyFile(path.join(ARCHIVE_DIRECTORY, `2.1.0-beta.3-${name}`), path.join(release, name))
+		}
+		const offline = `--import=data:text/javascript,${encodeURIComponent(
+			'globalThis.fetch = async () => { throw new Error("Offline test fixture") }',
+		)}`
+		const result = await execa(releaseSigningTool, ['verify', release], {env: {NODE_OPTIONS: offline}})
+		expect(result.stdout).toContain('(2.1.0-beta.3) is signed')
+		expect(result.stdout).toContain('Its release notes are signed')
+	} finally {
+		await fs.rm(release, {recursive: true, force: true})
+	}
+})
+
+describe.skipIf(process.platform !== 'linux')('release-signing verify with a fork profile', () => {
 	const root = createRootKey()
 	const otherRoot = createRootKey()
 	const signer = createSigningKey('fixture-signer')
@@ -58,16 +90,13 @@ describe('release-signing verify with a fork profile', () => {
 	const signedList = (rootKey = root, key = signer, date = '2026-10-22T00:00:00Z') =>
 		createSigningKeysList({date, keys: [signingKey(key)], rootKey})
 	const policyList = signedList()
-	const tool = fileURLToPath(new URL('../../../scripts/release-signing', import.meta.url))
-	const blockFetch = `--import=data:text/javascript,${encodeURIComponent('globalThis.fetch = () => process.exit(90)')}`
 	let directory: string
 	let profile: string
 	let configFile: string
 	let policy: string
 	let release: string
 
-	const run = (...args: string[]) => execa(tool, args, {env: {NODE_OPTIONS: blockFetch}, reject: false})
-	const verify = () => run('verify', release, '--fork-profile', profile)
+	const verify = () => runForkCommand('verify', release, '--fork-profile', profile)
 	const savePolicy = (revokedDigests: string[] = [], refreshPending = false, signingKeysList = policyList) =>
 		fs.writeFile(policy, JSON.stringify({version: 1, signingKeysList, revokedDigests, refreshPending}), {mode: 0o600})
 	const saveRelease = async ({
@@ -193,12 +222,14 @@ describe('release-signing verify with a fork profile', () => {
 	})
 
 	test('refuses network input and rejects mutating commands before dispatch', async () => {
-		await expect(run('verify', 'https://example.invalid/release', '--fork-profile', profile)).resolves.toMatchObject({
+		await expect(
+			runForkCommand('verify', 'https://example.invalid/release', '--fork-profile', profile),
+		).resolves.toMatchObject({
 			exitCode: 1,
 			stderr: expect.stringContaining('only local release metadata'),
 		})
 		const output = path.join(directory, 'out')
-		await expect(run('sync', '--output', output, '--fork-profile', profile)).resolves.toMatchObject({
+		await expect(runForkCommand('sync', '--output', output, '--fork-profile', profile)).resolves.toMatchObject({
 			exitCode: 1,
 			stderr: expect.stringContaining('only supported for read-only verification'),
 		})

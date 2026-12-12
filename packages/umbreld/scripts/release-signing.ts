@@ -96,8 +96,8 @@ const usage = `
         --release-notes <file>            sign, root-sign: sign only these release notes, like to fix
                                           them. verify: check them instead of the release's.
         --files <directory>               verify: also check downloaded release files against the manifest
-        --fork-profile <directory>        verify: inspect local release metadata using an absolute private
-                                          directory with profile.json (version 1, rootPublicKey) and trust/.
+        --fork-profile <directory>        verify on Linux: inspect local release metadata using a private
+                                          absolute directory with profile.json (version 1, rootPublicKey) and trust/.
         --output <directory>              sync: write the files to upload there, laid out like the bucket
 `
 

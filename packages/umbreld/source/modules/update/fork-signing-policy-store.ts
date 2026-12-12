@@ -4,7 +4,7 @@ import path from 'node:path'
 import {z} from 'zod'
 
 import {writeFileDurably} from '../utilities/durable-filesystem.ts'
-import {readPrivateUpdateFile} from './private-update-files.ts'
+import {openPrivateUpdateFile, readPrivateUpdateFile} from './private-update-files.ts'
 import {
 	newestSigningKeysList,
 	parseSigningKeysList,
@@ -98,8 +98,10 @@ export class ForkSigningPolicyStore {
 	}
 
 	async #write(record: PolicyRecord) {
+		const {file, pathname} = await openPrivateUpdateFile(this.#filePath)
+		await file.close()
 		const serialized = JSON.stringify(record)
-		await writeFileDurably(this.#filePath, `${this.#filePath}.${randomUUID()}.tmp`, serialized, 0o600)
+		await writeFileDurably(pathname, `${pathname}.${randomUUID()}.tmp`, serialized, 0o600)
 		await this.#checkReadback(serialized)
 		return serialized
 	}

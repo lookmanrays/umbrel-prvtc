@@ -105,7 +105,17 @@ const updateScript = (script: string, details: Partial<ReleaseFile> = {}): Relea
 
 const script = (...lines: string[]) => ['#!/usr/bin/env bash', 'set -euo pipefail', ...lines, ''].join('\n')
 
-describe('installVerifiedLocalBundle()', () => {
+test('does not call the installer for a local bundle on an unsupported filesystem', async () => {
+	const release = parseReleaseManifest(createManifest('2.1.0', {files: {'native.update': bundle('01')}}))
+	const selected = findUpdateBundle(release, {bootFlow: 'grub', arch})!
+	const linux = process.platform === 'linux'
+	await expect(installVerifiedLocalBundle(linux ? '/proc' : '/unused-update-spool', selected)).rejects.toThrow(
+		linux ? 'require an ext-family or tmpfs filesystem' : 'require Linux',
+	)
+	expect(await installed()).toBeUndefined()
+})
+
+describe.skipIf(process.platform !== 'linux')('installVerifiedLocalBundle()', () => {
 	const name = 'native.update'
 	// Larger than one stream chunk, with a different final byte in the competing bundle.
 	const expected = Buffer.alloc(256 * 1024, 1)
@@ -160,7 +170,7 @@ describe('installVerifiedLocalBundle()', () => {
 		const publicDirectory = path.join(spool, 'public')
 		const nestedSpool = path.join(publicDirectory, 'private')
 		await fse.mkdir(publicDirectory)
-		await fse.chmod(publicDirectory, 0o777)
+		await fse.chmod(publicDirectory, 0o770)
 		await fse.mkdir(nestedSpool, {mode: 0o700})
 		await fse.writeFile(path.join(nestedSpool, name), expected, {mode: 0o600})
 		await expect(installVerifiedLocalBundle(nestedSpool, selected)).rejects.toThrow('not protected')

@@ -11,7 +11,7 @@ import fse from 'fs-extra'
 import {detectDevice} from '../system/system.ts'
 import {syncDirectory} from '../utilities/durable-filesystem.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
-import {checkPrivateUpdateDirectory, openPrivateUpdateFile} from './private-update-files.ts'
+import {openPrivateUpdateFile} from './private-update-files.ts'
 import {getBootFlow, installUpdateBundle} from './rugix.ts'
 import {
 	MANIFEST_FILE,
@@ -48,9 +48,7 @@ export async function installVerifiedLocalBundle(
 	if (!/^[A-Za-z0-9._+-]+$/.test(name) || name === '.' || name === '..') {
 		throw new ReleaseVerificationError('The signed update bundle filename is invalid')
 	}
-	const directory = await checkPrivateUpdateDirectory(spoolDirectory)
-	const bundlePath = path.join(directory, name)
-	const {file, stat: original} = await openPrivateUpdateFile(bundlePath)
+	const {file, stat: original, pathname: bundlePath} = await openPrivateUpdateFile(path.join(spoolDirectory, name))
 	try {
 		const hash = crypto.createHash('sha256')
 		for await (const chunk of file.createReadStream({autoClose: false})) hash.update(chunk)
@@ -58,7 +56,7 @@ export async function installVerifiedLocalBundle(
 			throw new ReleaseVerificationError("The update bundle doesn't match the signed release")
 		}
 		await file.sync()
-		await syncDirectory(directory)
+		await syncDirectory(path.dirname(bundlePath))
 
 		const current = await lstat(bundlePath, {bigint: true})
 		if (
