@@ -5,6 +5,7 @@ import semver from 'semver'
 import type Umbreld from '../../index.ts'
 import type {ProgressStatus} from '../apps/schema.ts'
 import {detectDevice, isUmbrelOS} from '../system/system.ts'
+import {resolveForkRelease, type ForkFeedProfile} from './fork-release-feed.ts'
 import SigningKeys from './signing-keys.ts'
 import {getDevice, installRelease} from './install-release.ts'
 import {
@@ -35,6 +36,7 @@ const idleStatus: ProgressStatus = {running: false, progress: 0, description: ''
 export default class Update {
 	#umbreld: Umbreld
 	#updateServerUrl: string
+	#forkFeed?: ForkFeedProfile
 	#status = idleStatus
 	signingKeys: SigningKeys
 	logger: Umbreld['logger']
@@ -44,10 +46,16 @@ export default class Update {
 		{
 			updateServerUrl = 'https://api.umbrel.com/latest-release',
 			signingKeys = {},
-		}: {updateServerUrl?: string; signingKeys?: ConstructorParameters<typeof SigningKeys>[1]} = {},
+			forkFeed,
+		}: {
+			updateServerUrl?: string
+			signingKeys?: ConstructorParameters<typeof SigningKeys>[1]
+			forkFeed?: ForkFeedProfile
+		} = {},
 	) {
 		this.#umbreld = umbreld
 		this.#updateServerUrl = updateServerUrl
+		this.#forkFeed = forkFeed
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(name.toLowerCase())
 		this.signingKeys = new SigningKeys(umbreld, signingKeys)
@@ -55,7 +63,7 @@ export default class Update {
 
 	async start() {
 		this.logger.log('Starting update')
-		await this.signingKeys.start()
+		if (this.#forkFeed === undefined) await this.signingKeys.start()
 	}
 
 	async stop() {
@@ -136,7 +144,16 @@ export default class Update {
 		return typeof releaseUrl === 'string' ? releaseUrl : undefined
 	}
 
-	// The signed release to check or install: the update server's latest, or the one at releaseUrl
+	async #checkForkFeed(profile: ForkFeedProfile, releaseUrl?: string) {
+		const [{deviceId}, isOS, device] = await Promise.all([detectDevice(), isUmbrelOS(), getDevice()])
+		return resolveForkRelease(
+			profile,
+			{version: this.#umbreld.version, device: deviceId, platform: isOS ? 'umbrelOS' : 'unknown', ...device},
+			releaseUrl,
+		)
+	}
+
+	// The signed stock release to check or install, discovered or explicitly supplied.
 	async #findRelease(releaseUrl?: string) {
 		releaseUrl ??= await this.#getLatestReleaseUrl()
 		if (!releaseUrl) return undefined
@@ -204,7 +221,9 @@ export default class Update {
 		releaseNotes: string
 		manifestHash?: string
 	}> {
-		const found = await this.#findRelease(releaseUrl).catch((error) => {
+		const check =
+			this.#forkFeed === undefined ? this.#findRelease(releaseUrl) : this.#checkForkFeed(this.#forkFeed, releaseUrl)
+		const found = await check.catch((error) => {
 			// Other errors can repeat what the update or download server sent, like a URL or part of a
 			// response, so callers like MCP clients only see that the check failed
 			if (error instanceof UpdateError) throw error
@@ -215,7 +234,9 @@ export default class Update {
 
 		const {release} = found
 		return {
-			available: semver.gt(release.version, this.#umbreld.version) && (await this.#hasUpdateForDevice(release)),
+			available:
+				semver.gt(release.version, this.#umbreld.version) &&
+				(this.#forkFeed !== undefined || (await this.#hasUpdateForDevice(release))),
 			version: release.version,
 			name: release.name,
 			releaseNotes: selectReleaseNotes(release.releaseNotes, this.#umbreld.version),
@@ -229,6 +250,10 @@ export default class Update {
 	// point at a different one between the user seeing it and installing it. Older clients that don't give
 	// one install the latest. Returns whether it installed. Failures are reported through the update status.
 	async install({releaseUrl, manifestHash: checkedManifestHash}: {releaseUrl?: string; manifestHash?: string} = {}) {
+		if (this.#forkFeed !== undefined) {
+			this.#setStatus({...idleStatus, error: 'Fork update installation is unavailable'})
+			return false
+		}
 		if (this.#status.running) throw new Error('An update is already running')
 		this.#setStatus({...idleStatus, running: true, description: 'Updating...'})
 
