@@ -60,6 +60,7 @@ describe('create-release-manifest.sh', () => {
 			'umbrelos-amd64.update': {
 				sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
 				bundle: bundleHash,
+				size: 6,
 				bootFlow: 'grub',
 				arch: 'amd64',
 			},

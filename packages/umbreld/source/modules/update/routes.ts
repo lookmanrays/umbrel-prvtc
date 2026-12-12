@@ -31,8 +31,8 @@ const releaseProcedure = privateProcedure.input(releaseInput).use(({ctx, input, 
 const procedures = {
 	status: privateProcedure.query(({ctx}) => ctx.umbreld.update.getStatus()),
 	check: releaseProcedure.query(({ctx, input}) => ctx.umbreld.update.checkUpdate(input)),
-	// Always verifies the release. Skipping verification is only possible as root through
-	// `umbreld update --skip-signature-check`, which never goes through the API.
+	// Always verifies the release. The stock root-only CLI option that skips
+	// verification never goes through the API.
 	install: releaseProcedure.mutation(async ({ctx, input}) => {
 		if (ctx.umbreld.update.getStatus().running) {
 			throw new TRPCError({code: 'CONFLICT', message: 'An update is already running'})
@@ -47,6 +47,9 @@ const procedures = {
 				await ctx.umbreld.stop()
 				await reboot()
 			}
+		} catch (error) {
+			if (success && ctx.umbreld.update.rebootAfterUpdateFailed()) success = false
+			throw error
 		} finally {
 			if (!success) setSystemStatus('running')
 		}

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import {lstat, mkdtemp, open, rmdir, statfs, unlink} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -9,11 +10,12 @@ import fse from 'fs-extra'
 
 import {detectDevice} from '../system/system.ts'
 import {floorToTenthPercent} from '../utilities/progress.ts'
-import {getBootFlow, installUpdateBundle} from './rugix.ts'
+import {getBootFlow, installUpdateBundle, readRugixBoot} from './rugix.ts'
 import {
 	MANIFEST_FILE,
 	ReleaseVerificationError,
 	UpdateError,
+	fetchReleaseFile,
 	findUpdateBundle,
 	findUpdateScript,
 	readBody,
@@ -34,6 +36,117 @@ export async function getDevice() {
 	return {bootFlow: await getBootFlow(), arch: getArch()}
 }
 
+export function findForkUpdateBundle(release: ReleaseManifest, device: Awaited<ReturnType<typeof getDevice>>) {
+	const bundle = findUpdateBundle(release, device)
+	if (
+		!bundle?.size ||
+		bundle.size >= 2 ** 31 ||
+		!bundle.name.endsWith('.update') ||
+		!/^sha512-256:[0-9a-f]{64}$/.test(bundle.bundleHash) ||
+		Object.values(release.files).some(({type}) => type === 'update-script')
+	)
+		return undefined
+	return {...bundle, size: bundle.size}
+}
+
+// Rugix's active/default readback cannot answer whether this boot has armed
+// another group. Keep that uncertainty across daemon restarts within the boot.
+const trialMarker = '/run/umbreld-os-update-pending'
+const trialPending = () =>
+	new UpdateError('An OS update may be awaiting a reboot. Check its boot state before retrying.')
+
+async function assertForkBootSettled() {
+	try {
+		await lstat(trialMarker)
+		throw trialPending()
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+	}
+	const boot = await readRugixBoot()
+	if (boot?.bootFlow !== 'grub' || !boot.activeGroup || boot.activeGroup !== boot.defaultGroup) throw trialPending()
+}
+
+async function installForkBundle(
+	releaseUrl: string,
+	bundle: NonNullable<ReturnType<typeof findForkUpdateBundle>>,
+	dataDirectory: string,
+	installedVersion: string,
+	onProgress: (progress: number) => void,
+) {
+	await assertForkBootSettled()
+	const space = await statfs(dataDirectory, {bigint: true})
+	if (space.bavail * space.bsize < BigInt(bundle.size))
+		throw new UpdateError('There is not enough space for the OS update')
+
+	const directory = await mkdtemp(path.join(dataDirectory, '.os-update-'))
+	const filePath = path.join(directory, 'bundle')
+	try {
+		const file = await open(filePath, 'wx+', 0o600)
+		try {
+			// Remove the pathname before downloading. Only this descriptor retains
+			// the bytes, and the filesystem reclaims them on close or process exit.
+			await unlink(filePath)
+			if ((await file.stat()).nlink !== 0) throw new UpdateError('The OS update scratch file could not be isolated')
+			await rmdir(directory)
+			const response = await fetchReleaseFile(
+				releaseUrl,
+				bundle.name,
+				`umbrelOS ${installedVersion}`,
+				AbortSignal.timeout(60 * 60_000),
+			)
+			const contentLength = response?.headers.get('content-length')
+			const encoding = response?.headers.get('content-encoding')
+			if (
+				response?.status !== 200 ||
+				!response.body ||
+				(encoding && encoding !== 'identity') ||
+				(contentLength !== null && contentLength !== String(bundle.size))
+			) {
+				await response?.body?.cancel()
+				throw new ReleaseVerificationError('The delivered OS update does not match the signed size')
+			}
+			const hash = crypto.createHash('sha256')
+			let bytes = 0
+			const reader = response.body.getReader()
+			try {
+				while (true) {
+					const {done, value} = await reader.read()
+					if (done) break
+					bytes += value.length
+					if (bytes > bundle.size) throw new ReleaseVerificationError('The OS update exceeds the signed size')
+					hash.update(value)
+					await file.writeFile(value)
+				}
+			} finally {
+				await reader.cancel().catch(() => {})
+			}
+			if (bytes !== bundle.size || hash.digest('hex') !== bundle.sha256) {
+				throw new ReleaseVerificationError("The OS update bytes don't match the signed release")
+			}
+
+			await assertForkBootSettled()
+			try {
+				const marker = await open(trialMarker, 'wx', 0o600)
+				await marker.close()
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw trialPending()
+				throw error
+			}
+			const input = file.createReadStream({start: 0, autoClose: false})
+			try {
+				await installUpdateBundle('-', {bundleHash: bundle.bundleHash}, onProgress, input)
+			} finally {
+				input.destroy()
+			}
+		} finally {
+			await file.close()
+		}
+	} finally {
+		// A cleanup failure cannot change the outcome of an already armed trial.
+		await rmdir(directory).catch(() => {})
+	}
+}
+
 // Install a release on this device, ready to boot into on the next restart. The device installs the
 // release's update bundle for it, checked against the bundle hash the manifest pins, unless the release
 // has an update script for it, which runs first and can install the release itself.
@@ -42,6 +155,7 @@ export async function installRelease({
 	manifest,
 	release,
 	installedVersion,
+	forkDataDirectory,
 	onStatus = () => {},
 }: {
 	releaseUrl: string
@@ -49,12 +163,21 @@ export async function installRelease({
 	manifest: string
 	release: ReleaseManifest
 	installedVersion: string
+	forkDataDirectory?: string
 	onStatus?: (status: InstallStatus) => void
 }) {
 	const device = await getDevice()
+	const noUpdate = () => new UpdateError(`umbrelOS ${release.version} doesn't include an update for this device`)
+	if (forkDataDirectory !== undefined) {
+		const bundle = findForkUpdateBundle(release, device)
+		if (!bundle) throw noUpdate()
+		onStatus({description: 'Verifying update bundle...'})
+		return installForkBundle(releaseUrl, bundle, forkDataDirectory, installedVersion, (progress) =>
+			onStatus({progress}),
+		)
+	}
 	const bundle = findUpdateBundle(release, device)
 	const script = findUpdateScript(release, device)
-	const noUpdate = () => new UpdateError(`umbrelOS ${release.version} doesn't include an update for this device`)
 	if (!bundle && !script) throw noUpdate()
 
 	if (script) {

@@ -7,7 +7,7 @@ import type Umbreld from '../../index.ts'
 import type {ProgressStatus} from '../apps/schema.ts'
 import {detectDevice, isUmbrelOS} from '../system/system.ts'
 import SigningKeys from './signing-keys.ts'
-import {getDevice, installRelease} from './install-release.ts'
+import {findForkUpdateBundle, getDevice, installRelease} from './install-release.ts'
 import {
 	ReleaseVerificationError,
 	UpdateError,
@@ -247,7 +247,12 @@ export default class Update {
 	async #hasUpdateForDevice(release: Awaited<ReturnType<typeof verifyRelease>>) {
 		try {
 			const device = await getDevice()
-			if (findUpdateBundle(release, device) || findUpdateScript(release, device)) return true
+			if (
+				this.#releaseRepository
+					? findForkUpdateBundle(release, device)
+					: findUpdateBundle(release, device) || findUpdateScript(release, device)
+			)
+				return true
 		} catch (error) {
 			this.logger.error('Failed to detect boot flow', error)
 		}
@@ -286,13 +291,16 @@ export default class Update {
 
 	// Install the latest signed release, or the one at releaseUrl, ready to boot into on the next restart.
 	// Given the manifestHash a check returned, it only installs that release, since the update server can
-	// point at a different one between the user seeing it and installing it. Older clients that don't give
-	// one install the latest. Returns whether it installed. Failures are reported through the update status.
+	// point at a different one between the user seeing it and installing it. On stock, older clients that
+	// don't give one install the latest. Returns whether it installed; failures are reported through status.
 	async install({releaseUrl, manifestHash: checkedManifestHash}: {releaseUrl?: string; manifestHash?: string} = {}) {
 		if (this.#status.running) throw new Error('An update is already running')
 		this.#setStatus({...idleStatus, running: true, description: 'Updating...'})
 
 		try {
+			if (this.#releaseRepository && !checkedManifestHash) {
+				throw new ReleaseVerificationError('Check for updates and confirm the exact release before installing')
+			}
 			const found = await this.#findRelease(releaseUrl)
 			if (!found) throw new ReleaseVerificationError('No signed release found')
 
@@ -319,6 +327,7 @@ export default class Update {
 				manifest: found.manifest,
 				release,
 				installedVersion: this.#umbreld.version,
+				...(this.#releaseRepository && {forkDataDirectory: this.#umbreld.dataDirectory}),
 				onStatus: (status) => {
 					// Only log whole percents
 					if (status.progress !== undefined && Math.floor(status.progress) > Math.floor(this.#status.progress)) {
@@ -335,7 +344,16 @@ export default class Update {
 			return false
 		}
 
-		this.#setStatus({running: false, progress: 100, description: 'Restarting...'})
+		this.#setStatus({running: !!this.#releaseRepository, progress: 100, description: 'Restarting...'})
+		return true
+	}
+
+	rebootAfterUpdateFailed() {
+		if (!this.#releaseRepository) return false
+		this.#setStatus({
+			...idleStatus,
+			error: 'The OS update may be awaiting a reboot. Check its boot state before retrying.',
+		})
 		return true
 	}
 }

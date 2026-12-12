@@ -9,8 +9,8 @@ set -euo pipefail
 # and versionName, which is what the release calls itself once it's installed, is dated by the commit it
 # was built from, like the reproducible build, names that commit, or unknown outside a Git checkout, so
 # anyone can rebuild the release from it, and pins every file by its SHA-256, and each Rugix update bundle also by the bundle
-# hash build.sh recorded, which devices pass to `rugix-ctrl update install --bundle-hash`, and by the
-# boot flow and architecture of the devices that install it. A release's update.sh, copied in from
+# hash build.sh recorded, which devices pass to `rugix-ctrl update install --bundle-hash`, its byte size,
+# and the boot flow and architecture of the devices that install it. A release's update.sh, copied in from
 # packages/os/update.sh if there is one, is its update script, which devices run to install the
 # release. A release built by CI also pins its Docker image, from DOCKER_IMAGE, by its index digest.
 # It's in schema 1, which packages/umbreld/source/modules/update/release-signing.ts describes. CI
@@ -111,7 +111,7 @@ fi
                 echo "Invalid bundle hash in ${build_directory}/${file_name}.hash" >&2
                 exit 1
             fi
-            line="${line} bundle:${bundle_hash}"
+            line="${line} bundle:${bundle_hash} size:$(wc -c < "${file}" | tr -d '[:space:]')"
             devices="$(bundle_devices "${file_name}")"
             if [[ -z "${devices}" ]]; then
                 echo "No devices install ${file_name}: add its boot flow and architecture to bundle_devices" >&2

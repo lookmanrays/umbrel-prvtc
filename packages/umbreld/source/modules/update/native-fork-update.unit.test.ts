@@ -6,6 +6,10 @@ import path from 'node:path'
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import {OWNER_ACCOUNT_ID} from '../auth/auth.ts'
+import type {Context} from '../server/trpc/context.ts'
+import {setSystemStatus} from '../system/routes.ts'
+import {reboot} from '../system/system.ts'
 import {
 	createManifest,
 	createRootKey,
@@ -15,10 +19,20 @@ import {
 	signingKey,
 } from '../test-utilities/release-signing.ts'
 import {getArch} from './install-release.ts'
-import {ROOT_PUBLIC_KEY} from './release-signing.ts'
+import {ROOT_PUBLIC_KEY, type ReleaseFile} from './release-signing.ts'
+import routes from './routes.ts'
 import Update from './update.ts'
 
-const fixture = vi.hoisted(() => ({config: undefined as string | undefined}))
+const fixture = vi.hoisted(() => ({config: undefined as string | undefined, marker: ''}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+	const fs = await importOriginal<typeof import('node:fs/promises')>()
+	const map = (file: unknown) => (file === '/run/umbreld-os-update-pending' ? fixture.marker : file)
+	return {
+		...fs,
+		lstat: (...args: Parameters<typeof fs.lstat>) => fs.lstat(map(args[0]) as (typeof args)[0], args[1]),
+		open: (...args: Parameters<typeof fs.open>) => fs.open(map(args[0]) as (typeof args)[0], args[1], args[2]),
+	}
+})
 vi.mock('node:fs', async (importOriginal) => {
 	const fs = await importOriginal<typeof import('node:fs')>()
 	return {
@@ -33,7 +47,9 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('../system/system.ts', () => ({
 	detectDevice: async () => ({deviceId: 'fixture-device'}),
 	isUmbrelOS: async () => true,
+	reboot: vi.fn(),
 }))
+vi.mock('../system/routes.ts', () => ({setSystemStatus: vi.fn()}))
 
 const root = createRootKey()
 const foreignRoot = createRootKey()
@@ -56,6 +72,8 @@ const cdn =
 	'https://release-assets.githubusercontent.com/github-production-release-asset/10/00000000-0000-0000-0000-000000000001?fixture=1'
 const namedBundle = 'fixture.update'
 const bundleHash = `sha512-256:${'ab'.repeat(32)}`
+const ota = 'synthetic native OTA payload'
+const otaHash = createHash('sha256').update(ota).digest('hex')
 const releaseUrl = (version: string) => `https://github.com/${repository}/releases/download/v${version}/`
 const responses = new Map<string, () => Response>()
 const serve = (url: string, text: string) => responses.set(url, () => new Response(text))
@@ -97,6 +115,7 @@ async function offer({
 	signingKeysList = approved,
 	signers = [alice, bob],
 	signedByRoot = false,
+	manifestFiles,
 	name,
 }: {
 	version?: string
@@ -104,11 +123,20 @@ async function offer({
 	signingKeysList?: string
 	signers?: (typeof alice)[]
 	signedByRoot?: boolean
+	manifestFiles?: Record<string, ReleaseFile>
 	name?: string
 } = {}) {
 	const manifest = createManifest(version, {
 		name,
-		files: {[namedBundle]: {sha256: 'ef'.repeat(32), bundle: bundleHash, bootFlow: 'grub', arch: getArch()}},
+		files: manifestFiles ?? {
+			[namedBundle]: {
+				sha256: otaHash,
+				bundle: bundleHash,
+				bootFlow: 'grub',
+				arch: getArch(),
+				size: Buffer.byteLength(ota),
+			},
+		},
 	})
 	const {manifestSignature} = await signRelease(manifest, {
 		signingKeysList,
@@ -120,11 +148,13 @@ async function offer({
 	responses.set(url + 'manifest.txt', () => new Response(null, {status: 302, headers: {location: cdn}}))
 	serve(cdn, manifest)
 	serve(url + 'manifest.txt.sig', manifestSignature)
+	serve(url + namedBundle, ota)
 	return createHash('sha256').update(manifest).digest('hex')
 }
 
 beforeEach(async () => {
 	directory = await mkdtemp(path.join(os.tmpdir(), 'native-fork-update-'))
+	fixture.marker = path.join(directory, 'pending-trial')
 	bundleList = path.join(directory, 'bundled-keys.txt')
 	await writeFile(bundleList, approved)
 	await writeFile(
@@ -132,8 +162,8 @@ beforeEach(async () => {
 		[
 			'#!/bin/sh',
 			'case "$1" in',
-			'  system) printf \'{"boot":{"bootFlow":"grub"}}\\n\' ;;',
-			'  update) printf "%s\\n" "$@" >> "$FIXTURE_INSTALL" ;;',
+			'  system) printf \'{"boot":{"bootFlow":"grub","activeGroup":"a","defaultGroup":"%s"}}\\n\' "$FIXTURE_DEFAULT_GROUP" ;;',
+			'  update) printf "%s\\n" "$@" >> "$FIXTURE_INSTALL"; /bin/cat > "$FIXTURE_INSTALL.body"; exit "$FIXTURE_INSTALL_RESULT" ;;',
 			'  *) exit 1 ;;',
 			'esac',
 		].join('\n'),
@@ -142,7 +172,11 @@ beforeEach(async () => {
 	configure()
 	responses.clear()
 	fetchFixture.mockClear()
+	vi.mocked(reboot).mockReset()
+	vi.mocked(setSystemStatus).mockClear()
 	vi.stubEnv('FIXTURE_INSTALL', path.join(directory, 'installed'))
+	vi.stubEnv('FIXTURE_DEFAULT_GROUP', 'a')
+	vi.stubEnv('FIXTURE_INSTALL_RESULT', '0')
 	vi.stubEnv('PATH', directory)
 	vi.stubGlobal('fetch', fetchFixture)
 })
@@ -157,8 +191,25 @@ test('native check and install use the fork pointer, signer quorum, namespace an
 	const expectedHash = await offer()
 	const update = updater()
 	await update.start()
-	await expect(update.checkUpdate()).resolves.toMatchObject({available: true, manifestHash: expectedHash})
-	await expect(update.install({manifestHash: expectedHash})).resolves.toBe(true)
+	const stop = vi.fn(async () => true)
+	const api = routes.createCaller({
+		transport: 'ws',
+		principal: {actor: 'system', accountId: OWNER_ACCOUNT_ID, sessionId: 'fixture'},
+		logger: {verbose() {}},
+		umbreld: {update, stop, auth: {validatePrincipal: async () => {}}},
+	} as unknown as Context)
+	await expect(api.check()).resolves.toMatchObject({available: true, manifestHash: expectedHash})
+	let rejectDispatch!: (error: Error) => void
+	const dispatch = new Promise<boolean>((_, reject) => (rejectDispatch = reject))
+	let signalDispatched!: (value: boolean) => void
+	const dispatched = new Promise<boolean>((resolve) => (signalDispatched = resolve))
+	vi.mocked(reboot).mockImplementation(() => {
+		signalDispatched(true)
+		return dispatch
+	})
+	const result = api.install({manifestHash: expectedHash})
+	expect(await Promise.race([dispatched, result.then(() => false)])).toBe(true)
+	expect(stop).toHaveBeenCalledOnce()
 	expect(update.getStatus().progress).toBe(100)
 	expect((await readFile(path.join(directory, 'installed'), 'utf8')).trim().split('\n')).toEqual([
 		'update',
@@ -167,13 +218,24 @@ test('native check and install use the fork pointer, signer quorum, namespace an
 		'set',
 		'--bundle-hash',
 		bundleHash,
-		releaseUrl('2.1.0') + namedBundle,
+		'-',
 	])
+	expect(await readFile(path.join(directory, 'installed.body'), 'utf8')).toBe(ota)
+	expect(update.getStatus().running).toBe(true)
+	await expect(api.install({manifestHash: expectedHash})).rejects.toMatchObject({code: 'CONFLICT'})
+	const failure = expect(result).rejects.toThrow('Fixture reboot failure')
+	rejectDispatch(new Error('Fixture reboot failure'))
+	await failure
+	expect(setSystemStatus).toHaveBeenLastCalledWith('running')
+	expect(update.getStatus()).toMatchObject({running: false, error: expect.stringContaining('awaiting a reboot')})
+	const restarted = updater()
+	await expect(restarted.install({manifestHash: expectedHash})).resolves.toBe(false)
+	expect(restarted.getStatus().error).toMatch(/awaiting a reboot/)
 	expect(await readFile(path.join(directory, 'privatica-signing-keys.txt'), 'utf8')).toBe(approved)
 	await expect(readFile(path.join(directory, 'umbrelos-signing-keys.txt'))).rejects.toMatchObject({code: 'ENOENT'})
-	expect(
-		fetchFixture.mock.calls.filter(([url]) => String(url) === cdn).map(([, options]) => options?.redirect),
-	).toEqual(['error', 'error'])
+	const redirected = fetchFixture.mock.calls.filter(([url]) => String(url) === cdn)
+	expect(redirected.length).toBeGreaterThan(0)
+	expect(redirected.every(([, options]) => options?.redirect === 'error' && options.credentials === 'omit')).toBe(true)
 })
 
 test('native beta selects the explicit testing pointer', async () => {
@@ -208,16 +270,18 @@ test('an alternate repository or an unknown asset redirect yields no installer c
 
 test('foreign signer policy, insufficient quorum, root-only release and revocation yield no installer call', async () => {
 	const outsider = createSigningKey('fixture-outsider')
-	await offer({signingKeysList: list(foreignRoot), signers: [alice, outsider]})
-	await expect(updater().install()).resolves.toBe(false)
-	await offer({signers: [alice]})
-	await expect(updater().install()).resolves.toBe(false)
-	await offer({signers: [], signedByRoot: true})
-	await expect(updater().install()).resolves.toBe(false)
+	for (const candidate of [
+		{signingKeysList: list(foreignRoot), signers: [alice, outsider]},
+		{signers: [alice]},
+		{signers: [], signedByRoot: true},
+	]) {
+		const manifestHash = await offer(candidate)
+		await expect(updater().install({manifestHash})).resolves.toBe(false)
+	}
 	const hash = await offer()
 	serve(keyListUrl, list(root, [hash]))
 	const revoked = updater()
-	await expect(revoked.install()).resolves.toBe(false)
+	await expect(revoked.install({manifestHash: hash})).resolves.toBe(false)
 	expect(revoked.getStatus().error).toMatch(/has been revoked/)
 	await expect(readFile(path.join(directory, 'installed'))).rejects.toMatchObject({code: 'ENOENT'})
 })
@@ -230,4 +294,78 @@ test('install refuses a signed manifest that changed after native check', async 
 	await expect(update.install({manifestHash: hash})).resolves.toBe(false)
 	expect(update.getStatus().error).toMatch(/release has changed/)
 	await expect(readFile(path.join(directory, 'installed'))).rejects.toMatchObject({code: 'ENOENT'})
+})
+
+test('requires a confirmation at the fork installer before discovery', async () => {
+	await offer()
+	const update = updater()
+	await expect(update.install()).resolves.toBe(false)
+	expect(update.getStatus().error).toMatch(/confirm the exact release/)
+	expect(fetchFixture).not.toHaveBeenCalled()
+})
+
+test('fork check and install require a compatible signed OTA with size and exclude scripts', async () => {
+	const releases: Record<string, ReleaseFile>[] = [
+		{'update.sh': {sha256: otaHash, type: 'update-script'}},
+		{[namedBundle]: {sha256: otaHash, bundle: bundleHash, bootFlow: 'grub', arch: getArch()}},
+		{[namedBundle]: {sha256: otaHash, bundle: bundleHash, bootFlow: 'grub', arch: 'i386', size: ota.length}},
+	]
+	for (const manifestFiles of releases) {
+		const manifestHash = await offer({manifestFiles})
+		const update = updater()
+		await expect(update.checkUpdate()).resolves.toMatchObject({available: false})
+		await expect(update.install({manifestHash})).resolves.toBe(false)
+	}
+	await expect(readFile(path.join(directory, 'installed'))).rejects.toMatchObject({code: 'ENOENT'})
+})
+
+test('bounded OTA delivery rejects wrong size, digest and redirect before a retryable handoff', async () => {
+	const manifestHash = await offer()
+	const asset = releaseUrl('2.1.0') + namedBundle
+	const install = () => updater().install({manifestHash})
+	for (const body of [ota.slice(1), ota + 'x', 'x' + ota.slice(1)]) {
+		serve(asset, body)
+		await expect(install()).resolves.toBe(false)
+	}
+	responses.set(asset, () => new Response(null, {status: 302, headers: {location: 'https://fixture.invalid/asset'}}))
+	await expect(install()).resolves.toBe(false)
+	await expect(readFile(fixture.marker)).rejects.toMatchObject({code: 'ENOENT'})
+	await expect(readFile(path.join(directory, 'installed'))).rejects.toMatchObject({code: 'ENOENT'})
+	// The production metadata and OTA paths use the same one-hop transport.
+	const otaCdn = cdn.replace('000000000001', '000000000002')
+	responses.set(asset, () => new Response(null, {status: 302, headers: {location: otaCdn}}))
+	responses.set(
+		otaCdn,
+		() =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(Buffer.from(ota.slice(0, 7)))
+						controller.enqueue(Buffer.from(ota.slice(7)))
+						controller.close()
+					},
+				}),
+			),
+	)
+	await expect(install()).resolves.toBe(true)
+	expect(await readFile(path.join(directory, 'installed.body'), 'utf8')).toBe(ota)
+})
+
+test('a failed Rugix invocation keeps the trial held across updater restart', async () => {
+	const manifestHash = await offer()
+	vi.stubEnv('FIXTURE_INSTALL_RESULT', '1')
+	await expect(updater().install({manifestHash})).resolves.toBe(false)
+	const args = await readFile(path.join(directory, 'installed'), 'utf8')
+	const restarted = updater()
+	await expect(restarted.install({manifestHash})).resolves.toBe(false)
+	expect(restarted.getStatus().error).toMatch(/awaiting a reboot/)
+	expect(await readFile(path.join(directory, 'installed'), 'utf8')).toBe(args)
+})
+
+test('active uncommitted boot group blocks installs despite an absent boot-local marker', async () => {
+	const manifestHash = await offer()
+	vi.stubEnv('FIXTURE_DEFAULT_GROUP', 'b')
+	await expect(updater().install({manifestHash})).resolves.toBe(false)
+	await expect(readFile(path.join(directory, 'installed'))).rejects.toMatchObject({code: 'ENOENT'})
+	expect(fetchFixture.mock.calls.some(([url]) => String(url).endsWith(namedBundle))).toBe(false)
 })
