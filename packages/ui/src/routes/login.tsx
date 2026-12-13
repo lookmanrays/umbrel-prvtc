@@ -18,7 +18,7 @@ import {Layout} from '@/layouts/bare/shared'
 import {cn} from '@/lib/utils'
 import {AccountDock} from '@/modules/auth/account-dock'
 import {OWNER_USER_ID} from '@/modules/auth/constants'
-import {DashboardOidcButton} from '@/modules/auth/dashboard-oidc'
+import {DashboardOidcButton, type DashboardOidcOutcome} from '@/modules/auth/dashboard-oidc'
 import {LoginForm} from '@/modules/auth/login-form'
 import {TwoFactorForm} from '@/modules/auth/two-factor-form'
 import {useAccountLanguage} from '@/modules/auth/use-account-language'
@@ -30,7 +30,7 @@ import {firstNameFromFullName} from '@/utils/misc'
 
 type Step = 'account' | 'password' | '2fa'
 
-export default function Login() {
+export default function Login({oidcOutcome}: {oidcOutcome?: DashboardOidcOutcome}) {
 	const {t} = useTranslation()
 	const [password, setPassword] = useState('')
 
@@ -234,7 +234,7 @@ export default function Login() {
 						isPending={loginIsPending}
 						onSubmit={handleSubmitPassword}
 					/>
-					<DashboardOidcButton disabled={loginIsPending} />
+					<DashboardOidcButton disabled={loginIsPending} outcome={oidcOutcome} />
 				</div>
 				{confirmDialog}
 			</>
@@ -349,7 +349,7 @@ export default function Login() {
 						</motion.div>
 					)}
 				</AnimatePresence>
-				<DashboardOidcButton disabled={loginIsPending} />
+				<DashboardOidcButton disabled={loginIsPending} outcome={oidcOutcome} />
 			</div>
 			{confirmDialog}
 		</>

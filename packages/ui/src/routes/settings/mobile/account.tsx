@@ -9,11 +9,12 @@ import {SegmentedControl} from '@/components/ui/segmented-control'
 import {usePassword} from '@/hooks/use-password'
 import {useUserName} from '@/hooks/use-user-name'
 import {AccountAvatarEditor} from '@/modules/auth/account-avatar-editor'
+import {MemberCredentialsButton, type MemberCredentials} from '@/routes/settings/_components/member-credentials'
 import {ChangePasswordWarning, useSettingsDialogProps} from '@/routes/settings/_components/shared'
 import {SessionsPanel} from '@/routes/settings/sessions'
 import {trpcReact} from '@/trpc/trpc'
 
-export function AccountDrawerOrDialog() {
+export function AccountDrawerOrDialog({credentials}: {credentials?: MemberCredentials}) {
 	const {t} = useTranslation()
 	const title = t('account')
 
@@ -61,7 +62,12 @@ export function AccountDrawerOrDialog() {
 						onValueChange={(tab) => navigate(`/settings/account/${tab}`, {replace: true})}
 					/>
 					{activeTab === 'change-name' && <ChangeName closeDialog={closeDialog} />}
-					{activeTab === 'change-password' && <ChangePassword closeDialog={closeDialog} />}
+					{activeTab === 'change-password' && (
+						<>
+							<ChangePassword closeDialog={closeDialog} />
+							{credentials && <MemberCredentialsButton key={credentials.userId} open={credentials.open} />}
+						</>
+					)}
 					{activeTab === 'sessions' && <SessionsPanel />}
 				</Scroller>
 			</Content>

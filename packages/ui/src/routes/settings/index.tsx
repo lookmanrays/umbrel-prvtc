@@ -21,6 +21,8 @@ import {withDialog} from '@/utils/dialog'
 import {lazyWithPreload} from '@/utils/lazy-with-preload'
 import {IS_ANDROID} from '@/utils/misc'
 
+import type {MemberCredentials} from './_components/member-credentials'
+
 // Preloadable so a window warmed ahead renders without a Suspense fallback
 export const SettingsContent = lazyWithPreload(() =>
 	import('./_components/settings-content').then((m) => ({default: m.SettingsContent})),
@@ -162,7 +164,7 @@ function PickerDialogRedirect({dialogKey}: {dialogKey: PickerDialogKey}) {
 	return <Navigate replace to={{pathname: '/settings', search}} />
 }
 
-export function Settings() {
+export function Settings({memberCredentials}: {memberCredentials?: MemberCredentials}) {
 	const {t} = useTranslation()
 	const title = t('settings')
 	const isMobile = useIsMobile() && !IS_ANDROID
@@ -171,7 +173,9 @@ export function Settings() {
 	// Wait for the role before mounting the settings content so role-restricted
 	// queries and rows never flash while the current account is resolving.
 	const userQ = trpcReact.user.get.useQuery()
-	const isMember = userQ.data?.role === 'member'
+	const user = userQ.isSuccess ? userQ.data : undefined
+	const isMember = user?.role === 'member'
+	const credentials = isMember && user.userId === memberCredentials?.userId ? memberCredentials : undefined
 
 	return (
 		<div className='contents lg:flex lg:h-full lg:min-h-0 lg:flex-col'>
@@ -179,20 +183,26 @@ export function Settings() {
 				<SheetTitle className='leading-none lg:text-36'>{title}</SheetTitle>
 			</SheetHeader>
 			<ErrorBoundary FallbackComponent={ErrorBoundaryCardFallback}>
-				{userQ.isLoading ? null : isMobile ? (
+				{userQ.isError && <ErrorBoundaryCardFallback resetErrorBoundary={() => void userQ.refetch()} />}
+				{!user ? null : isMobile ? (
 					<SettingsContentMobile isMember={isMember} />
 				) : (
 					<SettingsContent isMember={isMember} />
 				)}
 				<Suspense>
-					{!userQ.isLoading && (
+					{user && (
 						<Routes>
 							<Route path='/2fa' Component={TwoFactorDialog} />
 							<Route path='/device-info' Component={isPhone ? DeviceInfoDrawer : DeviceInfoDialog} />
 							{isMember && !isMobile && <Route path='/account/change-name' Component={ChangeNameDialog} />}
-							{isMember && !isMobile && <Route path='/account/change-password' Component={ChangePasswordDialog} />}
+							{isMember && !isMobile && (
+								<Route path='/account/change-password' element={<ChangePasswordDialog credentials={credentials} />} />
+							)}
 							<Route path='/sessions' Component={isMember ? SessionsDialog : OwnerSessionsRedirect} />
-							<Route path='/account/:accountTab' Component={isMember ? AccountDrawerOrDialog : OwnerAccountRedirect} />
+							<Route
+								path='/account/:accountTab'
+								element={isMember ? <AccountDrawerOrDialog credentials={credentials} /> : <OwnerAccountRedirect />}
+							/>
 							{isMobile && <Route path='/wallpaper' Component={WallpaperDrawerOrDialog} />}
 							{isMobile && <Route path='/language' Component={LanguageDrawerOrDialog} />}
 							<Route path='/accessibility' Component={AccessibilityDrawerOrDialog} />
@@ -224,7 +234,7 @@ export function Settings() {
 							)}
 						</Routes>
 					)}
-					{!userQ.isLoading && <QueryStringDialog isMember={isMember} />}
+					{user && <QueryStringDialog isMember={isMember} />}
 				</Suspense>
 			</ErrorBoundary>
 		</div>

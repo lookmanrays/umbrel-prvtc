@@ -4,9 +4,10 @@ import {Button} from '@/components/ui/button'
 import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogPortal, DialogTitle} from '@/components/ui/dialog'
 import {AnimatedInputError, PasswordInput} from '@/components/ui/input'
 import {usePassword} from '@/hooks/use-password'
+import {MemberCredentialsButton, type MemberCredentials} from '@/routes/settings/_components/member-credentials'
 import {ChangePasswordWarning, useSettingsDialogProps} from '@/routes/settings/_components/shared'
 
-export default function ChangePasswordDialog() {
+export default function ChangePasswordDialog({credentials}: {credentials?: MemberCredentials}) {
 	const {t} = useTranslation()
 	const title = t('change-password')
 
@@ -67,6 +68,7 @@ export default function ChangePasswordDialog() {
 							</DialogFooter>
 						</fieldset>
 					</form>
+					{credentials && <MemberCredentialsButton key={credentials.userId} open={credentials.open} />}
 				</DialogContent>
 			</DialogPortal>
 		</Dialog>
