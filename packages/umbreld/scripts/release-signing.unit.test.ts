@@ -608,6 +608,7 @@ async function checkArchivedReleases(directory: string, rootPublicKey = ROOT_PUB
 			const tag = /^https:\/\/github\.com\/lookmanrays\/umbrel-prvtc\/releases\/download\/([^/]+)\/$/.exec(
 				releaseUrl,
 			)?.[1]
+			expect(semver.valid(tag ?? '')).toBe(tag)
 			expect(semver.prerelease(tag ?? '')).not.toBeNull()
 			continue
 		}
