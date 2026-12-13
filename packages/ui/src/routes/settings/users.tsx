@@ -167,7 +167,7 @@ function useUserShares(memberIds: string[], enabled: boolean) {
 	}
 }
 
-export default function UsersDialog({ownerAccess}: {ownerAccess?: UsersAccessData} = {}) {
+export default function UsersDialog({ownerAccess}: {ownerAccess?: UsersAccessData}) {
 	const {t, i18n} = useTranslation()
 	const dialogProps = useSettingsDialogProps()
 	const utils = trpcReact.useUtils()
