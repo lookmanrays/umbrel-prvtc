@@ -1,6 +1,7 @@
 import {once} from 'node:events'
 import nodePath from 'node:path'
 
+import AdmZip from 'adm-zip'
 import cookieParser from 'cookie-parser'
 import express from 'express'
 import fse from 'fs-extra'
@@ -138,6 +139,22 @@ test('applies write grants to both sides of edits and preserves private trash an
 	await files.trash(own, member)
 	await expect(files.restore('/Users/Cedar/Trash/own.txt', {userId: member})).resolves.toBe(own)
 	await expect(fse.readFile(physical(own), 'utf8')).resolves.toBe('own file')
+})
+
+test('refuses extraction without write access or a supported archive type', async () => {
+	const {files, physical} = await fixture()
+	const zip = new AdmZip()
+	zip.addFile('inside.txt', Buffer.from('archive content'))
+	const readOnlyArchive = `${readRoot}/sample.zip`
+	const bytes = zip.toBuffer()
+	await fse.writeFile(physical(readOnlyArchive), bytes)
+
+	await expect(files.archive.unarchive(readOnlyArchive, member)).rejects.toThrow('[forbidden]')
+	await expect(files.archive.unarchive(`${writeRoot}/Nested/existing.txt`, member)).rejects.toThrow(
+		'[operation-not-allowed]',
+	)
+	await expect(fse.readFile(physical(readOnlyArchive))).resolves.toEqual(bytes)
+	await expect(fse.pathExists(physical(`${readRoot}/sample`))).resolves.toBe(false)
 })
 
 test('serves read-only downloads and enforces current write access on HTTP upload', async () => {
