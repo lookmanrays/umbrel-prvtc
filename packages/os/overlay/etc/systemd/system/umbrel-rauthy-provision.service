@@ -1,0 +1,31 @@
+[Unit]
+Description=Provision Umbrel Rauthy for the first time
+BindsTo=run-rugix-mounts-data.mount
+After=local-fs.target systemd-sysusers.service run-rugix-mounts-data.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/lib/umbrel-rauthy/provision.py
+TimeoutStartSec=90s
+TimeoutStopSec=15s
+UMask=0077
+LimitCORE=0
+CPUQuota=100%
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID CAP_KILL
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/run/rugix/mounts/data/state/default/persist/data/umbrel-os/rauthy
+ReadOnlyPaths=/run/rugix/mounts/data/state/default/persist/data/umbrel-os/rauthy/config
+InaccessiblePaths=-/run/docker.sock
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
