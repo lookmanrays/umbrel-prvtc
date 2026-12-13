@@ -29,6 +29,9 @@ export type ImmichWebClient = {
 	postLogoutRedirectUris: readonly string[]
 }
 
+type ImmichWebRegistration = Pick<ImmichWebClient, 'id' | 'confidential' | 'redirectUris'>
+type ImmichWebClientReadback = {state: 'absent'} | {state: 'unowned'} | {state: 'owned'; client: ImmichWebClient}
+
 type ImmichWebOAuthSettings = {
 	issuerUrl: string
 	clientId: typeof IMMICH_WEB_CLIENT_ID
@@ -47,14 +50,36 @@ type ImmichWebOAuthSettings = {
 export type ImmichWebSso = {
 	readonly app: InstalledApp
 	readonly issuer: string
-	// Throw for an unowned client. An absent record is the only null result.
-	readClient(id: ImmichWebClient['id']): Promise<ImmichWebClient | null>
-	// Keep an existing record intact on concurrent create. The adapter verifies
-	// the final policy before it requests the secret or prepares the app.
-	createClientIfAbsent(client: ImmichWebClient): Promise<void>
-	readClientSecret(id: ImmichWebClient['id']): Promise<string>
+	// Ownership comes from the scoped issuer authority, independent of ID and policy.
+	readClient(id: ImmichWebClient['id']): Promise<ImmichWebClientReadback>
+	// A concurrent registration must leave the existing client intact.
+	createClientIfAbsent(client: ImmichWebRegistration): Promise<void>
+	// Recheck ownership and the observed policy in the scoped issuer writer.
+	// Preserve other fields when mapping the scopes change to the provider PUT.
+	updateClientScopes(observed: ImmichWebClient, scopes: readonly string[]): Promise<void>
+	// Recheck ownership and policy before releasing this client's secret.
+	readClientSecret(expected: ImmichWebClient): Promise<string>
 	// Apply the same OAuth settings safely on retry through protected delivery.
 	writeOAuthSettings(settings: ImmichWebOAuthSettings): Promise<void>
+}
+
+async function callIssuer<T>(operation: () => Promise<T>, failure: string) {
+	try {
+		return await operation()
+	} catch {
+		throw new Error(failure)
+	}
+}
+
+async function readOwnedClient(immich: ImmichWebSso) {
+	const readback = await callIssuer(
+		() => immich.readClient(IMMICH_WEB_CLIENT_ID),
+		'Could not read the managed Immich Web client',
+	)
+	if (readback.state === 'unowned') throw new Error('Immich Web client ID is already in use')
+	if (readback.state === 'absent') return null
+	if (readback.state === 'owned' && readback.client?.id === IMMICH_WEB_CLIENT_ID) return readback.client
+	throw new Error('Could not verify ownership of the managed Immich Web client')
 }
 
 function matchesClient(client: ImmichWebClient, expected: ImmichWebClient) {
@@ -117,39 +142,54 @@ export async function prepareAppSso(
 		allowedOrigins: [],
 		postLogoutRedirectUris: [],
 	}
-	let client: ImmichWebClient | null
-	try {
-		client = await immich.readClient(expected.id)
-		if (!client) {
-			await immich.createClientIfAbsent(expected)
-			client = await immich.readClient(expected.id)
+	const authorizeTarget = async () => {
+		const currentManifest = await app.readManifest()
+		await auth.authorizeApp(principal, appId)
+		if (
+			currentManifest.id !== appId ||
+			currentManifest.sso !== 'immich-web' ||
+			apps.getApp(appId) !== app ||
+			lanIngress.getAppSubdomainOrigin(appId) !== appOrigin
+		) {
+			throw new Error('Immich Web target changed during provisioning')
 		}
-	} catch {
-		throw new Error('Could not provision the managed Immich Web client')
+	}
+
+	let client = await readOwnedClient(immich)
+	if (!client) {
+		await authorizeTarget()
+		const {id, confidential, redirectUris} = expected
+		await callIssuer(
+			() => immich.createClientIfAbsent({id, confidential, redirectUris}),
+			'Could not register the managed Immich Web client',
+		)
+		client = await readOwnedClient(immich)
+	}
+	// Pinned Rauthy POST applies the default scopes. Only that known intermediate
+	// policy is eligible for the scoped PUT, including on retry after creation.
+	const registrationDefaults = {...expected, scopes: [...expected.scopes, 'groups']}
+	if (client && matchesClient(client, registrationDefaults)) {
+		const observed = client
+		await authorizeTarget()
+		await callIssuer(
+			() => immich.updateClientScopes(observed, expected.scopes),
+			'Could not narrow the managed Immich Web client scopes',
+		)
+		client = await readOwnedClient(immich)
 	}
 	if (!client || !matchesClient(client, expected)) {
 		throw new Error('Managed Immich Web client does not match the approved policy')
 	}
 
-	let clientSecret: string
-	try {
-		clientSecret = await immich.readClientSecret(expected.id)
-	} catch {
-		throw new Error('Could not read the Immich Web client secret')
-	}
+	await authorizeTarget()
+	const clientSecret = await callIssuer(
+		() => immich.readClientSecret(expected),
+		'Could not read the Immich Web client secret',
+	)
 	if (typeof clientSecret !== 'string' || !clientSecret.trim()) {
 		throw new Error('Immich Web client secret is unavailable')
 	}
-	const currentManifest = await app.readManifest()
-	await auth.authorizeApp(principal, appId)
-	if (
-		currentManifest.id !== appId ||
-		currentManifest.sso !== 'immich-web' ||
-		apps.getApp(appId) !== app ||
-		lanIngress.getAppSubdomainOrigin(appId) !== appOrigin
-	) {
-		throw new Error('Immich Web target changed during provisioning')
-	}
+	await authorizeTarget()
 	try {
 		await immich.writeOAuthSettings({
 			issuerUrl: new URL('.well-known/openid-configuration', issuer).href,

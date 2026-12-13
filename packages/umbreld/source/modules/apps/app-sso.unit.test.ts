@@ -1,3 +1,5 @@
+import {isDeepStrictEqual} from 'node:util'
+
 import {describe, expect, test, vi} from 'vitest'
 
 import {OWNER_ACCOUNT_ID, type Principal} from '../auth/auth.ts'
@@ -21,13 +23,34 @@ function fixture(appId = 'immich', sso: unknown = 'immich-web') {
 	const immich = {
 		app,
 		issuer,
-		readClient: vi.fn<ImmichWebSso['readClient']>(async () => registered),
+		readClient: vi.fn<ImmichWebSso['readClient']>(async () =>
+			registered ? {state: 'owned', client: structuredClone(registered)} : {state: 'absent'},
+		),
 		createClientIfAbsent: vi.fn<ImmichWebSso['createClientIfAbsent']>(async (client) => {
 			if (registered) return
-			registered = structuredClone(client)
+			registered = {
+				...structuredClone(client),
+				enabled: true,
+				flows: ['authorization_code'],
+				scopes: ['openid', 'email', 'profile', 'groups'],
+				defaultScopes: ['openid'],
+				pkceMethods: ['S256'],
+				idTokenAlgorithm: 'EdDSA',
+				allowedOrigins: [],
+				postLogoutRedirectUris: [],
+			}
 			registrations++
 		}),
-		readClientSecret: vi.fn<ImmichWebSso['readClientSecret']>(async () => secret),
+		updateClientScopes: vi.fn<ImmichWebSso['updateClientScopes']>(async (observed, scopes) => {
+			const updated = {...observed, scopes}
+			if (isDeepStrictEqual(registered, updated)) return
+			if (!isDeepStrictEqual(registered, observed)) throw new Error('Client changed before update')
+			registered = structuredClone(updated)
+		}),
+		readClientSecret: vi.fn<ImmichWebSso['readClientSecret']>(async (expected) => {
+			if (!isDeepStrictEqual(registered, expected)) throw new Error('Client changed before secret read')
+			return secret
+		}),
 		writeOAuthSettings: vi.fn<ImmichWebSso['writeOAuthSettings']>(async () => {}),
 	}
 	return {
@@ -46,6 +69,15 @@ describe('app SSO preparation', () => {
 		expect(registrations()).toBe(1)
 		expect(immich.createClientIfAbsent).toHaveBeenCalledWith({
 			id: 'umbrel-immich-web',
+			confidential: true,
+			redirectUris: [`${appOrigin}/auth/login`, `${appOrigin}/user-settings`],
+		})
+		expect(immich.updateClientScopes).toHaveBeenCalledWith(
+			expect.objectContaining({id: 'umbrel-immich-web', scopes: ['openid', 'email', 'profile', 'groups']}),
+			['openid', 'email', 'profile'],
+		)
+		expect(immich.readClientSecret).toHaveBeenCalledWith({
+			id: 'umbrel-immich-web',
 			enabled: true,
 			confidential: true,
 			redirectUris: [`${appOrigin}/auth/login`, `${appOrigin}/user-settings`],
@@ -57,7 +89,6 @@ describe('app SSO preparation', () => {
 			allowedOrigins: [],
 			postLogoutRedirectUris: [],
 		})
-		expect(immich.readClientSecret).toHaveBeenCalledWith('umbrel-immich-web')
 		expect(immich.writeOAuthSettings).toHaveBeenCalledWith({
 			issuerUrl: `${issuer}.well-known/openid-configuration`,
 			clientId: 'umbrel-immich-web',
@@ -72,8 +103,45 @@ describe('app SSO preparation', () => {
 		})
 		expect(context.auth.authorizeApp).toHaveBeenCalledWith(owner, 'immich')
 		immich.createClientIfAbsent.mockClear()
+		immich.updateClientScopes.mockClear()
 		await expect(prepare()).resolves.toBe('immich-web-prepared')
 		expect(immich.createClientIfAbsent).not.toHaveBeenCalled()
+		expect(immich.updateClientScopes).not.toHaveBeenCalled()
+	})
+
+	test('retries a partially provisioned owned client and requires read-back before secret delivery', async () => {
+		const {immich, prepare, registrations} = fixture()
+		immich.updateClientScopes.mockRejectedValueOnce(new Error(secret))
+		await expect(prepare()).rejects.toEqual(new Error('Could not narrow the managed Immich Web client scopes'))
+		expect(registrations()).toBe(1)
+		expect(immich.readClientSecret).not.toHaveBeenCalled()
+		expect(immich.writeOAuthSettings).not.toHaveBeenCalled()
+
+		immich.updateClientScopes.mockResolvedValueOnce(undefined)
+		await expect(prepare()).rejects.toThrow('does not match the approved policy')
+		expect(immich.readClientSecret).not.toHaveBeenCalled()
+		expect(immich.writeOAuthSettings).not.toHaveBeenCalled()
+
+		await expect(prepare()).resolves.toBe('immich-web-prepared')
+		expect(immich.createClientIfAbsent).toHaveBeenCalledTimes(1)
+		expect(immich.writeOAuthSettings).toHaveBeenCalledTimes(1)
+	})
+
+	test('refuses an unowned client before and after a registration race', async () => {
+		const existing = fixture()
+		existing.immich.readClient.mockResolvedValueOnce({state: 'unowned'})
+		await expect(existing.prepare()).rejects.toThrow('already in use')
+		expect(existing.immich.createClientIfAbsent).not.toHaveBeenCalled()
+		expect(existing.immich.updateClientScopes).not.toHaveBeenCalled()
+		expect(existing.immich.readClientSecret).not.toHaveBeenCalled()
+
+		const raced = fixture()
+		raced.immich.readClient.mockResolvedValueOnce({state: 'absent'}).mockResolvedValueOnce({state: 'unowned'})
+		raced.immich.createClientIfAbsent.mockResolvedValueOnce(undefined)
+		await expect(raced.prepare()).rejects.toThrow('already in use')
+		expect(raced.registrations()).toBe(0)
+		expect(raced.immich.updateClientScopes).not.toHaveBeenCalled()
+		expect(raced.immich.readClientSecret).not.toHaveBeenCalled()
 	})
 
 	test('keeps a legacy app on the protected gateway with its own login', async () => {
@@ -120,26 +188,64 @@ describe('app SSO preparation', () => {
 		const {immich, prepare} = fixture()
 		await prepare()
 		const registered = await immich.readClient('umbrel-immich-web')
-		if (!registered) throw new Error('expected a registered fixture client')
+		if (registered.state !== 'owned') throw new Error('expected a registered fixture client')
 		immich.readClientSecret.mockClear()
 		immich.writeOAuthSettings.mockClear()
-		immich.readClient.mockResolvedValueOnce({...registered, redirectUris: registered.redirectUris.slice(0, 1)})
+		immich.updateClientScopes.mockClear()
+		immich.readClient.mockResolvedValueOnce({
+			state: 'owned',
+			client: {...registered.client, redirectUris: registered.client.redirectUris.slice(0, 1)},
+		})
 		await expect(prepare()).rejects.toThrow('does not match the approved policy')
+		expect(immich.updateClientScopes).not.toHaveBeenCalled()
 		expect(immich.readClientSecret).not.toHaveBeenCalled()
 		immich.readClientSecret.mockResolvedValueOnce('')
 		await expect(prepare()).rejects.toThrow('secret is unavailable')
 		expect(immich.writeOAuthSettings).not.toHaveBeenCalled()
 	})
 
-	test('holds delivery after target changes and retries a failed protected write with the same client', async () => {
+	test('checks current authorization and target at registration and update', async () => {
+		const beforeCreate = fixture()
+		beforeCreate.context.auth.authorizeApp
+			.mockResolvedValueOnce(owner)
+			.mockRejectedValueOnce(new Error('Invalid session'))
+		await expect(beforeCreate.prepare()).rejects.toThrow('Invalid session')
+		expect(beforeCreate.immich.createClientIfAbsent).not.toHaveBeenCalled()
+
+		const beforeUpdate = fixture()
+		beforeUpdate.context.lanIngress.getAppSubdomainOrigin
+			.mockReturnValueOnce(appOrigin)
+			.mockReturnValueOnce(appOrigin)
+			.mockReturnValueOnce(undefined)
+		await expect(beforeUpdate.prepare()).rejects.toThrow('target changed')
+		expect(beforeUpdate.registrations()).toBe(1)
+		expect(beforeUpdate.immich.updateClientScopes).not.toHaveBeenCalled()
+		expect(beforeUpdate.immich.readClientSecret).not.toHaveBeenCalled()
+		await expect(beforeUpdate.prepare()).resolves.toBe('immich-web-prepared')
+		expect(beforeUpdate.registrations()).toBe(1)
+	})
+
+	test('holds delivery after grant or target changes and retries a failed protected write with the same client', async () => {
 		const {app, context, immich, prepare, registrations} = fixture()
-		context.lanIngress.getAppSubdomainOrigin.mockReturnValueOnce(appOrigin).mockReturnValueOnce(undefined)
+		immich.readClientSecret.mockImplementationOnce(async () => {
+			context.lanIngress.getAppSubdomainOrigin.mockReturnValueOnce(undefined)
+			return secret
+		})
 		await expect(prepare()).rejects.toThrow('target changed')
 		expect(immich.writeOAuthSettings).not.toHaveBeenCalled()
-		app.readManifest
-			.mockResolvedValueOnce(validateManifest({id: 'immich', manifestVersion: 1, sso: 'immich-web'}))
-			.mockResolvedValueOnce(validateManifest({id: 'immich', manifestVersion: 1, sso: 'gateway-own-login'}))
+		immich.readClientSecret.mockImplementationOnce(async () => {
+			app.readManifest.mockResolvedValueOnce(
+				validateManifest({id: 'immich', manifestVersion: 1, sso: 'gateway-own-login'}),
+			)
+			return secret
+		})
 		await expect(prepare()).rejects.toThrow('target changed')
+		expect(immich.writeOAuthSettings).not.toHaveBeenCalled()
+		immich.readClientSecret.mockImplementationOnce(async () => {
+			context.auth.authorizeApp.mockRejectedValueOnce(new Error('Invalid session'))
+			return secret
+		})
+		await expect(prepare()).rejects.toThrow('Invalid session')
 		expect(immich.writeOAuthSettings).not.toHaveBeenCalled()
 		immich.writeOAuthSettings.mockRejectedValueOnce(new Error(secret))
 		await expect(prepare()).rejects.toEqual(new Error('Could not deliver the Immich Web OAuth settings'))
