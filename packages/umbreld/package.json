@@ -100,6 +100,7 @@
 		"helmet": "^7.1.0",
 		"http-proxy-middleware": "^4.2.1",
 		"isomorphic-git": "^1.42.2",
+		"jose": "6.2.5",
 		"js-yaml": "^4.3.2",
 		"ky": "^1.10.0",
 		"mime-types": "^2.1.35",

@@ -6,6 +6,7 @@ import fse from 'fs-extra'
 import type {WebSocket} from 'ws'
 
 import type Umbreld from '../../index.ts'
+import type {OidcSubject} from '../user/account-identity.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import FileStore from '../utilities/file-store.ts'
 import getOrCreateFile from '../utilities/get-or-create-file.ts'
@@ -55,6 +56,7 @@ type Session = {
 	createdAt: number
 	lastSeenAt: number
 	expiresAt?: number
+	authenticationDeadline?: number
 	userAgent?: string
 	nativeClient?: NativeClient
 	// A browser session a native app made from its own session, so the app can show
@@ -225,14 +227,16 @@ export default class Auth {
 		accountId = OWNER_ACCOUNT_ID,
 		userAgent,
 		expectedSessionIssuanceRevision,
+		authenticationDeadline,
 	}: {
 		accountId?: string
 		userAgent?: string
 		expectedSessionIssuanceRevision?: number
+		authenticationDeadline?: number
 	} = {}) {
 		if (!(await this.#accountExists(accountId))) throw new Error('Account does not exist')
 
-		const {session, ...credentials} = this.#newBrowserSession(accountId, Date.now())
+		const {session, ...credentials} = this.#newBrowserSession(accountId, Date.now(), undefined, authenticationDeadline)
 		session.userAgent = normalizeUserAgent(userAgent)
 
 		await this.#storeNewSession(session, expectedSessionIssuanceRevision)
@@ -240,14 +244,41 @@ export default class Auth {
 		return {principal: this.#principalForSession(session), ...credentials}
 	}
 
-	#newBrowserSession(accountId: string, now: number, parentSessionId?: string): NewBrowserSession {
-		const expiresAt = now + SESSION_DURATION
+	// The OIDC caller supplies only verified identity and authentication time.
+	// Serialize link resolution and session commit against the native account writer.
+	async createOidcBrowserSession(
+		{identity, authenticatedAt, validUntil}: {identity: OidcSubject; authenticatedAt: number; validUntil: number},
+		userAgent?: string,
+	) {
+		let issued: Awaited<ReturnType<Auth['createSession']>> | undefined
+		await this.#umbreld.store.getWriteLock(async () => {
+			const account = await this.#umbreld.user.identity.resolveOidcSubject(identity)
+			if (!account || validUntil <= Date.now()) return
+			issued = await this.createSession({
+				accountId: account.accountId,
+				userAgent,
+				expectedSessionIssuanceRevision: this.sessionIssuanceRevision(account.accountId),
+				authenticationDeadline: authenticatedAt + SESSION_DURATION,
+			})
+		})
+		return issued
+	}
+
+	#newBrowserSession(
+		accountId: string,
+		now: number,
+		parentSessionId?: string,
+		authenticationDeadline?: number,
+	): NewBrowserSession {
+		const expiresAt = Math.min(now + SESSION_DURATION, authenticationDeadline ?? Infinity)
+		if (!Number.isFinite(expiresAt) || expiresAt <= now) throw new SessionIssuanceInvalidatedError()
 		const session: Session = {
 			id: randomToken(128),
 			accountId,
 			createdAt: now,
 			lastSeenAt: now,
 			expiresAt,
+			...(authenticationDeadline === undefined ? {} : {authenticationDeadline}),
 			...(parentSessionId && {parentSessionId}),
 			credentials: [],
 		}
@@ -429,6 +460,7 @@ export default class Auth {
 			const session = this.#sessions.find((candidate) => candidate.id === principal.sessionId)
 			if (!session || !this.#isSessionActive(session, now)) throw new Error('Invalid session')
 			if (!this.#isBrowserSession(session)) throw new BrowserSessionRequiredError()
+			expiresAt = Math.min(expiresAt, session.authenticationDeadline ?? Infinity)
 			const sessions = this.#sessions.map((candidate) =>
 				candidate.id === principal.sessionId ? {...candidate, lastSeenAt: now, expiresAt} : candidate,
 			)
@@ -984,6 +1016,7 @@ export default class Auth {
 	}
 
 	#isSessionActive(session: Session, now = Date.now()) {
+		if (session.authenticationDeadline !== undefined && session.authenticationDeadline <= now) return false
 		if (session.expiresAt !== undefined) return session.expiresAt > now
 		return this.#isNativeSession(session)
 	}
