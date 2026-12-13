@@ -28,8 +28,8 @@ function cookiePairs(cookieHeader: string | undefined) {
 	})
 }
 
-export function appGatewayTokenFromRequest(request: express.Request) {
-	return request.cookies?.[request.secure ? APP_GATEWAY_HTTPS_COOKIE_NAME : APP_GATEWAY_HTTP_COOKIE_NAME]
+export function appGatewayTokenFromRequest(request: express.Request, secure = request.secure) {
+	return request.cookies?.[secure ? APP_GATEWAY_HTTPS_COOKIE_NAME : APP_GATEWAY_HTTP_COOKIE_NAME]
 }
 
 export function appGatewayTokenFromCookieHeader(cookieHeader: string | undefined, secure: boolean) {
@@ -46,11 +46,10 @@ export function appGatewayTokenFromCookieHeader(cookieHeader: string | undefined
 
 export function setAppGatewayCookie(
 	response: express.Response,
-	request: express.Request,
+	{secure}: Pick<express.Request, 'secure'>,
 	token: string,
 	expires: Date,
 ) {
-	const secure = request.secure
 	response.cookie(secure ? APP_GATEWAY_HTTPS_COOKIE_NAME : APP_GATEWAY_HTTP_COOKIE_NAME, token, {
 		httpOnly: true,
 		expires,

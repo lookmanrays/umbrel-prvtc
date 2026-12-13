@@ -173,7 +173,7 @@ test('enforces app grants across public TLS and protected direct routes', async 
 		await Promise.all(
 			portReservations.map((reservation) => new Promise<void>((resolve) => reservation.close(() => resolve()))),
 		)
-		const configureRoute = (auth: boolean) =>
+		const configureRoute = (auth: boolean, trustUpstream = false) =>
 			internals.updateAppMuxServers([
 				{
 					id: 'photos',
@@ -189,7 +189,7 @@ test('enforces app grants across public TLS and protected direct routes', async 
 						auth,
 						authWhitelist: [],
 						authBlacklist: [],
-						trustUpstream: false,
+						trustUpstream,
 						timeout: 0,
 					},
 				},
@@ -247,21 +247,35 @@ test('enforces app grants across public TLS and protected direct routes', async 
 
 		await internals.updateAppMuxServers([])
 		await configureRoute(true)
-		const localUrl = `http://127.0.0.1:${publicPort}${path}`
+		const localOrigin = `http://127.0.0.1:${publicPort}`
+		const localUrl = `${localOrigin}${path}`
+		const forwardingHeaders = {
+			'x-forwarded-host': 'photos.proxy.example',
+			'x-forwarded-proto': 'https',
+			'x-forwarded-for': '192.0.2.10',
+			forwarded: 'proto=https;host=photos.proxy.example',
+		}
+		const localHeaders = {...forwardingHeaders, cookie: `UMBREL_APP_SESSION=${token}; app-view=grid`}
 		const direct = await fetch(localUrl, {redirect: 'manual'})
 		expect(direct.status).toBe(302)
 		expect(direct.headers.get('location')).toBe(
 			`http://127.0.0.1:2000/app-auth?${new URLSearchParams({origin: 'host', app: 'photos', path})}`,
 		)
 		const directHttp = await fetch(localUrl, {
-			headers: {cookie: `UMBREL_APP_SESSION=${token}; app-view=grid`},
+			headers: localHeaders,
 			redirect: 'manual',
 		})
 		expect(await directHttp.text()).toBe('application')
 		expect(received.at(-1)).toMatchObject({
 			url: path,
-			headers: {cookie: 'app-view=grid', 'x-forwarded-proto': 'http'},
+			headers: {
+				cookie: 'app-view=grid',
+				'x-forwarded-host': `127.0.0.1:${publicPort}`,
+				'x-forwarded-proto': 'http',
+				'x-forwarded-for': '127.0.0.1',
+			},
 		})
+		expect(received.at(-1)?.headers).not.toHaveProperty('forwarded')
 		const directTls = await request(`127.0.0.1:${publicPort}`, {
 			port: publicPort,
 			path,
@@ -278,6 +292,36 @@ test('enforces app grants across public TLS and protected direct routes', async 
 				})
 			).status,
 		).toBe(302)
+
+		await internals.updateAppMuxServers([])
+		await configureRoute(true, true)
+		const trustedLogin = await fetch(localUrl, {headers: forwardingHeaders, redirect: 'manual'})
+		expect(trustedLogin.status).toBe(302)
+		expect(trustedLogin.headers.get('location')).toBe(direct.headers.get('location'))
+		const trustedHandoff = await fetch(`${localOrigin}/umbrel_/api/v1/auth/handoff`, {
+			method: 'POST',
+			headers: forwardingHeaders,
+			body: new URLSearchParams({handoff: 'test-handoff', r: path}),
+			redirect: 'manual',
+		})
+		expect(trustedHandoff.status).toBe(302)
+		expect(trustedHandoff.headers.get('location')).toBe(path)
+		expect(trustedHandoff.headers.get('set-cookie')).toMatch(new RegExp(`^UMBREL_APP_SESSION=${token};`))
+		expect(trustedHandoff.headers.get('set-cookie')).not.toContain('; Secure;')
+		granted = true
+		const trustedHttp = await fetch(localUrl, {headers: localHeaders, redirect: 'manual'})
+		expect(await trustedHttp.text()).toBe('application')
+		const trustedSocket = new WebSocket(`ws://127.0.0.1:${publicPort}${path}`, {headers: localHeaders})
+		try {
+			const [message] = await once(trustedSocket, 'message')
+			expect(message.toString()).toBe('application')
+		} finally {
+			trustedSocket.terminate()
+		}
+		for (const request of received.slice(-2)) {
+			expect(request).toMatchObject({url: path, headers: {...forwardingHeaders, cookie: 'app-view=grid'}})
+			expect(request.headers).not.toHaveProperty('x-umbrel-lan-ingress')
+		}
 
 		await internals.updateAppMuxServers([])
 		expect(ingress.getAppSubdomainOrigin('photos')).toBeUndefined()
