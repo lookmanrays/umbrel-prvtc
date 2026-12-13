@@ -20,7 +20,11 @@ const LOGIN_COMPLETION = '/login/oidc-complete'
 type DashboardOidc = ReturnType<typeof createDashboardOidc>
 type Flow =
 	| {phase: 'authorize'; expiresAt: number; challenge: ReturnType<DashboardOidc['begin']>}
-	| {phase: 'complete'; expiresAt: number; verified: Awaited<ReturnType<DashboardOidc['exchange']>>}
+	| {
+			phase: 'complete'
+			expiresAt: number
+			handoff: NonNullable<Awaited<ReturnType<Umbreld['auth']['acquireOidcBrowserHandoff']>>>
+	  }
 
 export default function createDashboardOidcRouter(auth: Umbreld['auth'], oidc?: DashboardOidc) {
 	const router = express.Router()
@@ -89,10 +93,11 @@ export default function createDashboardOidcRouter(auth: Umbreld['auth'], oidc?: 
 			) {
 				throw new Error('Invalid dashboard authorization response')
 			}
-			const verified = await oidc.exchange(codes[0], flow.challenge)
-			const expiresAt = Math.min(flow.expiresAt, Date.now() + COMPLETION_DURATION, verified.expiresAt)
-			if (expiresAt <= Date.now() || flows.size >= MAX_FLOWS) throw new Error('Dashboard login is unavailable')
-			flows.set(id, {phase: 'complete', expiresAt, verified})
+			const {identity, authenticatedAt, expiresAt: tokenExpiry} = await oidc.exchange(codes[0], flow.challenge)
+			const expiresAt = Math.min(flow.expiresAt, Date.now() + COMPLETION_DURATION, tokenExpiry)
+			const handoff = await auth.acquireOidcBrowserHandoff({identity, authenticatedAt, validUntil: expiresAt})
+			if (!handoff || flows.size >= MAX_FLOWS) throw new Error('Dashboard login is unavailable')
+			flows.set(id, {phase: 'complete', expiresAt, handoff})
 			return response.redirect(303, LOGIN_COMPLETION)
 		} catch {
 			response.clearCookie(FLOW_COOKIE, FLOW_COOKIE_OPTIONS)
@@ -108,11 +113,7 @@ export default function createDashboardOidcRouter(auth: Umbreld['auth'], oidc?: 
 		flows.delete(id)
 		response.clearCookie(FLOW_COOKIE, FLOW_COOKIE_OPTIONS)
 		try {
-			const {identity, authenticatedAt} = flow.verified
-			const session = await auth.createOidcBrowserSession(
-				{identity, authenticatedAt, validUntil: flow.expiresAt},
-				request.get('user-agent'),
-			)
+			const session = await auth.createOidcBrowserSession(flow.handoff, request.get('user-agent'))
 			if (!session) return response.sendStatus(401)
 			const expires = new Date(session.expiresAt)
 			setAppGatewayCookie(response, request, session.appGatewayToken, expires)

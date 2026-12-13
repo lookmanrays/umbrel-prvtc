@@ -1,4 +1,5 @@
 import path from 'node:path'
+import {readFileSync, readdirSync} from 'node:fs'
 import {describe, beforeAll, afterAll, expect, test} from 'vitest'
 import fse from 'fs-extra'
 
@@ -235,6 +236,28 @@ describe('store.getWriteLock()', () => {
 			await methods.delete('one')
 			expect(await methods.get('one')).toBe(undefined)
 		})
+	})
+
+	test('a per-write commit guard can reject staged bytes before they replace the store', async () => {
+		const store = await createStore()
+		await store.set('counter', 1)
+		const before = await fse.readFile(store.filePath)
+		const parent = path.dirname(store.filePath)
+		const name = path.basename(store.filePath)
+
+		await expect(
+			store.getWriteLock(async ({set}) => {
+				await set('counter', 2, () => {
+					const staged = readdirSync(parent).find((file) => file.endsWith('.tmp'))
+					expect(staged).toBeDefined()
+					expect(readFileSync(path.join(parent, staged!), 'utf8')).toContain('counter: 2')
+					expect(readFileSync(store.filePath)).toEqual(before)
+					throw new Error('Publication declined')
+				})
+			}),
+		).rejects.toThrow('Publication declined')
+		expect(await fse.readFile(store.filePath)).toEqual(before)
+		expect(await fse.readdir(parent)).toEqual([name])
 	})
 })
 

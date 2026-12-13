@@ -42,6 +42,14 @@ export type Principal = {
 	actor: 'account' | 'system'
 }
 
+type OidcBrowserHandoff = {
+	identity: OidcSubject
+	accountId: string
+	authenticatedAt: number
+	validUntil: number
+	revision: number
+}
+
 type Credential = {
 	id: string
 	audience: CredentialAudience
@@ -227,38 +235,71 @@ export default class Auth {
 		accountId = OWNER_ACCOUNT_ID,
 		userAgent,
 		expectedSessionIssuanceRevision,
-		authenticationDeadline,
 	}: {
 		accountId?: string
 		userAgent?: string
 		expectedSessionIssuanceRevision?: number
-		authenticationDeadline?: number
 	} = {}) {
 		if (!(await this.#accountExists(accountId))) throw new Error('Account does not exist')
+		return this.#issueBrowserSession({accountId, userAgent, expectedSessionIssuanceRevision})
+	}
 
+	async #issueBrowserSession({
+		accountId,
+		userAgent,
+		expectedSessionIssuanceRevision,
+		authenticationDeadline,
+		validUntil,
+	}: {
+		accountId: string
+		userAgent?: string
+		expectedSessionIssuanceRevision?: number
+		authenticationDeadline?: number
+		validUntil?: number
+	}) {
 		const {session, ...credentials} = this.#newBrowserSession(accountId, Date.now(), undefined, authenticationDeadline)
 		session.userAgent = normalizeUserAgent(userAgent)
 
-		await this.#storeNewSession(session, expectedSessionIssuanceRevision)
+		await this.#storeNewSession(session, expectedSessionIssuanceRevision, validUntil)
 
 		return {principal: this.#principalForSession(session), ...credentials}
 	}
 
-	// The OIDC caller supplies only verified identity and authentication time.
-	// Serialize link resolution and session commit against the native account writer.
-	async createOidcBrowserSession(
-		{identity, authenticatedAt, validUntil}: {identity: OidcSubject; authenticatedAt: number; validUntil: number},
-		userAgent?: string,
-	) {
-		let issued: Awaited<ReturnType<Auth['createSession']>> | undefined
+	async acquireOidcBrowserHandoff({
+		identity,
+		authenticatedAt,
+		validUntil,
+	}: {
+		identity: OidcSubject
+		authenticatedAt: number
+		validUntil: number
+	}): Promise<OidcBrowserHandoff | undefined> {
+		let handoff: OidcBrowserHandoff | undefined
 		await this.#umbreld.store.getWriteLock(async () => {
 			const account = await this.#umbreld.user.identity.resolveOidcSubject(identity)
 			if (!account || validUntil <= Date.now()) return
-			issued = await this.createSession({
-				accountId: account.accountId,
+			const {revision, credentialChanges} = this.#sessionIssuanceState(account.accountId)
+			if (credentialChanges > 0) return
+			handoff = {identity, accountId: account.accountId, authenticatedAt, validUntil, revision}
+		})
+		return handoff
+	}
+
+	async createOidcBrowserSession(
+		{identity, accountId, authenticatedAt, validUntil, revision}: OidcBrowserHandoff,
+		userAgent?: string,
+	) {
+		let issued: Awaited<ReturnType<Auth['createSession']>> | undefined
+		// Keep the acquired link current through the native session write.
+		await this.#umbreld.store.getWriteLock(async () => {
+			const account = await this.#umbreld.user.identity.resolveOidcSubject(identity)
+			if (account?.accountId !== accountId) return
+			issued = await this.#issueBrowserSession({
+				accountId,
 				userAgent,
-				expectedSessionIssuanceRevision: this.sessionIssuanceRevision(account.accountId),
+				expectedSessionIssuanceRevision: revision,
 				authenticationDeadline: authenticatedAt + SESSION_DURATION,
+				validUntil,
 			})
 		})
 		return issued
@@ -1048,22 +1089,26 @@ export default class Auth {
 		return state
 	}
 
-	async #storeNewSession(session: Session, expectedSessionIssuanceRevision?: number) {
-		let expiredSessionIds: string[] = []
-		await this.#store.getWriteLock(async ({set}) => {
+	async #storeNewSession(session: Session, expectedSessionIssuanceRevision?: number, validUntil?: number) {
+		const assertCanIssue = () => {
+			if (validUntil !== undefined && validUntil <= Date.now()) throw new SessionIssuanceInvalidatedError()
 			if (expectedSessionIssuanceRevision !== undefined) {
 				const state = this.#sessionIssuanceState(session.accountId)
 				if (state.credentialChanges > 0 || state.revision !== expectedSessionIssuanceRevision) {
 					throw new SessionIssuanceInvalidatedError()
 				}
 			}
+		}
 
+		let expiredSessionIds: string[] = []
+		await this.#store.getWriteLock(async ({set}) => {
+			assertCanIssue()
 			const activeSessions = this.#sessions.filter((candidate) => this.#isSessionActive(candidate))
 			expiredSessionIds = this.#sessions
 				.filter((candidate) => !activeSessions.includes(candidate))
 				.map((candidate) => candidate.id)
 			const sessions = [...activeSessions, session]
-			await set('sessions', sessions)
+			await set('sessions', sessions, validUntil === undefined ? undefined : assertCanIssue)
 			this.#sessions = sessions
 			this.#scheduleSessionExpiry(session)
 		})

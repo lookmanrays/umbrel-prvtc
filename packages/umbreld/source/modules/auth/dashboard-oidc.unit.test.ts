@@ -10,7 +10,7 @@ import {getCACertificates, setDefaultCACertificates} from 'node:tls'
 import cookieParser from 'cookie-parser'
 import express from 'express'
 import {exportJWK, generateKeyPair, SignJWT} from 'jose'
-import {afterEach, beforeEach, expect, test} from 'vitest'
+import {afterEach, beforeEach, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
 import createDashboardOidcRouter from '../server/dashboard-oidc.ts'
@@ -35,6 +35,7 @@ type ProviderCase =
 	| 'other-algorithm'
 	| 'expired'
 	| 'password-only'
+	| 'otp-only'
 
 let lab: string
 let dashboard: string
@@ -139,7 +140,7 @@ beforeEach(async () => {
 			typ: 'Id',
 			auth_time: authenticatedAt,
 			nonce: providerCase === 'nonce' ? 'different-authorization' : challenge.get('nonce'),
-			amr: providerCase === 'password-only' ? ['pwd'] : ['pwd', 'mfa'],
+			amr: [providerCase === 'password-only' ? 'pwd' : providerCase === 'otp-only' ? 'otp' : 'mfa'],
 			email: 'fixture-owner@identity.test',
 			roles: ['rauthy_admin'],
 		}
@@ -324,6 +325,7 @@ test('holds on provider failures, wrong signed claims or signing key, and missin
 		'other-algorithm',
 		'expired',
 		'password-only',
+		'otp-only',
 	] as const) {
 		providerCase = value
 		const flow = await begin(value)
@@ -334,7 +336,7 @@ test('holds on provider failures, wrong signed claims or signing key, and missin
 	for (const subject of ['fixture-unlinked', 'fixture-disabled', 'fixture-pending', 'fixture-deleted']) {
 		selectedSubject = subject
 		const flow = await begin(subject)
-		expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/login/oidc-complete')
+		expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/login?oidc=failed')
 		const result = await post('/complete', flow.cookie)
 		expect(result.status).toBe(401)
 		expect(result.headers.getSetCookie().some((cookie) => cookie.startsWith(BROWSER_SESSION_HTTPS_COOKIE_NAME))).toBe(
@@ -361,4 +363,77 @@ test('reads the current native link again when the browser completes the callbac
 	})
 	expect((await post('/complete', flow.cookie)).status).toBe(401)
 	await expect(readFile(join(lab, 'secrets/auth/sessions.yaml'))).rejects.toMatchObject({code: 'ENOENT'})
+})
+
+test('revoking account sessions invalidates an acquired handoff, even with no sessions to revoke', async () => {
+	selectedSubject = 'fixture-member'
+	const flow = await begin('before-revocation')
+	expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/login/oidc-complete')
+	await expect(native.revokeAllForAccount(activeMember)).resolves.toBe(0)
+	const denied = await post('/complete', flow.cookie)
+	expect(denied.status).toBe(401)
+	expect(denied.headers.getSetCookie().some((cookie) => cookie.startsWith(BROWSER_SESSION_HTTPS_COOKIE_NAME))).toBe(
+		false,
+	)
+	expect((await post('/complete', flow.cookie)).status).toBe(401)
+	await expect(readFile(join(lab, 'secrets/auth/sessions.yaml'))).rejects.toMatchObject({code: 'ENOENT'})
+
+	const fresh = await begin('after-revocation')
+	expect((await fresh.finish(fresh.cookie)).headers.get('location')).toBe('/login/oidc-complete')
+	expect((await post('/complete', fresh.cookie)).status).toBe(200)
+})
+
+test('a handoff that expires in the native write queue leaves the durable session file unchanged', async () => {
+	const owner = await native.createSession()
+	const sessionPath = join(lab, 'secrets/auth/sessions.yaml')
+	const previous = await readFile(sessionPath)
+	selectedSubject = 'fixture-member'
+	const flow = await begin('queued-completion')
+	expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/login/oidc-complete')
+
+	const release = Promise.withResolvers<void>()
+	const queued = Promise.withResolvers<void>()
+	const getWriteLock = FileStore.prototype.getWriteLock
+	const lockSpy = vi.spyOn(FileStore.prototype, 'getWriteLock').mockImplementation(function (
+		this: typeof FileStore.prototype,
+		job,
+	) {
+		if (this.filePath !== sessionPath) return getWriteLock.call(this, job)
+		void getWriteLock.call(this, () => release.promise)
+		const pending = getWriteLock.call(this, job)
+		queued.resolve()
+		return pending
+	})
+	const completion = post('/complete', flow.cookie)
+	try {
+		await Promise.race([
+			queued.promise,
+			completion.then(() => {
+				throw new Error('Completion returned before entering the native session write queue')
+			}),
+		])
+		const deadlinePassed = Date.now() + 61_000
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(deadlinePassed)
+		try {
+			release.resolve()
+			const denied = await completion
+			expect(denied.status).toBe(401)
+			expect(denied.headers.getSetCookie().some((cookie) => cookie.startsWith(BROWSER_SESSION_HTTPS_COOKIE_NAME))).toBe(
+				false,
+			)
+		} finally {
+			clock.mockRestore()
+		}
+	} finally {
+		release.resolve()
+		lockSpy.mockRestore()
+	}
+
+	expect((await post('/complete', flow.cookie)).status).toBe(401)
+	expect(await readFile(sessionPath)).toEqual(previous)
+	await expect(
+		native.authenticateDashboardCredentials(owner.dashboardToken, owner.browserSessionToken),
+	).resolves.toMatchObject({
+		accountId: '0',
+	})
 })
