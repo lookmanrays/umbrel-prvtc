@@ -23,11 +23,13 @@ beforeEach(async () => {
 	await writeFile(`${home()}/on/the/way/shared/shared.txt`, 'shared')
 	await writeFile(`${home()}/private/private.txt`, 'private')
 	const logger = {log: vi.fn(), error: vi.fn(), verbose: vi.fn()}
-	files = new Files({
+	const umbreld = {
 		dataDirectory,
 		logger: {createChildLogger: () => logger},
 		eventBus: {emit: vi.fn()},
-	} as unknown as Umbreld)
+	} as unknown as Umbreld
+	files = new Files(umbreld)
+	umbreld.files = files
 	const share = {path: '/Home/on/the/way/shared', sharedWith: ['member']}
 	vi.spyOn(files.memberShares, 'shareGrantFor').mockImplementation(async (path) =>
 		path === share.path || path.startsWith(`${share.path}/`) ? share : undefined,
