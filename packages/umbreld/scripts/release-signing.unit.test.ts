@@ -600,6 +600,18 @@ async function checkArchivedReleases(directory: string, rootPublicKey = ROOT_PUB
 		(file) => !['README.md', 'keys', path.basename(PUBLISHED_SIGNING_KEYS_PATH)].includes(file),
 	)
 	for (const file of files) {
+		if (file === 'testing.json') {
+			const pointer = JSON.parse(await fs.readFile(path.join(directory, file), 'utf8'))
+			const {releaseUrl} = pointer
+			expect(pointer).toEqual({releaseUrl: expect.any(String)})
+			// The fork testing feed points to an exact prerelease in the public fork.
+			const tag = /^https:\/\/github\.com\/lookmanrays\/umbrel-prvtc\/releases\/download\/([^/]+)\/$/.exec(
+				releaseUrl,
+			)?.[1]
+			expect(semver.valid(tag ?? '')).toBe(tag)
+			expect(semver.prerelease(tag ?? '')).not.toBeNull()
+			continue
+		}
 		expect(file).toMatch(/^.+-(manifest\.txt(\.ots|\.sig)?|release-notes\.md(\.sig)?|SHA256SUMS(\.ots|\.asc)?)$/)
 	}
 	for (const file of files.filter((file) => file.endsWith('-manifest.txt'))) {
