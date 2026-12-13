@@ -1718,6 +1718,8 @@
   "login-with-umbrel.title": "Iniciar sesión con Umbrel",
   "login.greeting": "Te damos la bienvenida de nuevo, {{name}}",
   "login.greeting-short": "Te damos la bienvenida de nuevo",
+  "login.identity-provider": "Iniciar sesión con un proveedor de identidad",
+  "login.identity-provider-failed": "No se pudo completar el inicio de sesión con el proveedor de identidad.",
   "login.password-label": "Contraseña",
   "login.password.submit": "Iniciar sesión",
   "login.subtitle": "Ingresa tu contraseña de Umbrel para iniciar sesión",

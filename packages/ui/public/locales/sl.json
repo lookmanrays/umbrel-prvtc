@@ -1769,6 +1769,8 @@
   "login-with-umbrel.title": "Prijavi se z Umbrel",
   "login.greeting": "Dobrodošel nazaj, {{name}}",
   "login.greeting-short": "Dobrodošel nazaj",
+  "login.identity-provider": "Prijava prek ponudnika identitete",
+  "login.identity-provider-failed": "Prijave prek ponudnika identitete ni bilo mogoče dokončati.",
   "login.password-label": "Geslo",
   "login.password.submit": "Prijava",
   "login.subtitle": "Za prijavo vnesi svoje geslo za Umbrel",

@@ -18,6 +18,7 @@ import {Layout} from '@/layouts/bare/shared'
 import {cn} from '@/lib/utils'
 import {AccountDock} from '@/modules/auth/account-dock'
 import {OWNER_USER_ID} from '@/modules/auth/constants'
+import {DashboardOidcButton} from '@/modules/auth/dashboard-oidc'
 import {LoginForm} from '@/modules/auth/login-form'
 import {TwoFactorForm} from '@/modules/auth/two-factor-form'
 import {useAccountLanguage} from '@/modules/auth/use-account-language'
@@ -233,6 +234,7 @@ export default function Login() {
 						isPending={loginIsPending}
 						onSubmit={handleSubmitPassword}
 					/>
+					<DashboardOidcButton disabled={loginIsPending} />
 				</div>
 				{confirmDialog}
 			</>
@@ -347,6 +349,7 @@ export default function Login() {
 						</motion.div>
 					)}
 				</AnimatePresence>
+				<DashboardOidcButton disabled={loginIsPending} />
 			</div>
 			{confirmDialog}
 		</>

@@ -1616,6 +1616,8 @@
   "login-with-umbrel.title": "Umbrelでログイン",
   "login.greeting": "おかえりなさい、{{name}}さん",
   "login.greeting-short": "おかえりなさい",
+  "login.identity-provider": "ID プロバイダーでログイン",
+  "login.identity-provider-failed": "ID プロバイダーでのログインを完了できませんでした。",
   "login.password-label": "パスワード",
   "login.password.submit": "ログイン",
   "login.subtitle": "Umbrelのパスワードを入力してログインしてください",

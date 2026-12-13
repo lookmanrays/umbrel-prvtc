@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Logi sisse Umbreliga",
   "login.greeting": "Tere tulemast tagasi, {{name}}",
   "login.greeting-short": "Tere tulemast tagasi",
+  "login.identity-provider": "Logi sisse identiteedipakkuja kaudu",
+  "login.identity-provider-failed": "Identiteedipakkuja kaudu sisselogimist ei õnnestunud lõpule viia.",
   "login.password-label": "Parool",
   "login.password.submit": "Logi sisse",
   "login.subtitle": "Sisselogimiseks sisesta oma Umbreli parool",

@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Inloggen met Umbrel",
   "login.greeting": "Welkom terug, {{name}}",
   "login.greeting-short": "Welkom terug",
+  "login.identity-provider": "Inloggen met een identiteitsprovider",
+  "login.identity-provider-failed": "Inloggen via de identiteitsprovider kon niet worden voltooid.",
   "login.password-label": "Wachtwoord",
   "login.password.submit": "Inloggen",
   "login.subtitle": "Voer je Umbrel wachtwoord in om in te loggen",

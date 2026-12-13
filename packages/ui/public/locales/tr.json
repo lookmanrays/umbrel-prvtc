@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Umbrel ile giriş yap",
   "login.greeting": "Tekrar hoş geldiniz, {{name}}",
   "login.greeting-short": "Tekrar hoş geldiniz",
+  "login.identity-provider": "Kimlik sağlayıcıyla giriş yap",
+  "login.identity-provider-failed": "Kimlik sağlayıcı üzerinden giriş tamamlanamadı.",
   "login.password-label": "Şifre",
   "login.password.submit": "Giriş yap",
   "login.subtitle": "Giriş yapmak için Umbrel şifrenizi girin",

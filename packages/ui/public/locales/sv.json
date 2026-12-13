@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Logga in med Umbrel",
   "login.greeting": "Välkommen tillbaka, {{name}}",
   "login.greeting-short": "Välkommen tillbaka",
+  "login.identity-provider": "Logga in med en identitetsleverantör",
+  "login.identity-provider-failed": "Det gick inte att slutföra inloggningen via identitetsleverantören.",
   "login.password-label": "Lösenord",
   "login.password.submit": "Logga in",
   "login.subtitle": "Ange ditt Umbrel-lösenord för att logga in",

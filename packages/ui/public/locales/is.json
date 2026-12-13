@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Skrá inn með Umbrel",
   "login.greeting": "Velkomin aftur, {{name}}",
   "login.greeting-short": "Velkomin aftur",
+  "login.identity-provider": "Skrá inn með auðkennisveitu",
+  "login.identity-provider-failed": "Ekki tókst að ljúka innskráningu með auðkennisveitunni.",
   "login.password-label": "Lykilorð",
   "login.password.submit": "Skrá inn",
   "login.subtitle": "Sláðu inn Umbrel lykilorðið þitt til að skrá þig inn",

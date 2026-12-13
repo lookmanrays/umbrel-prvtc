@@ -1769,6 +1769,8 @@
   "login-with-umbrel.title": "Увійти з Umbrel",
   "login.greeting": "З поверненням, {{name}}",
   "login.greeting-short": "З поверненням",
+  "login.identity-provider": "Увійти через постачальника ідентифікаційних даних",
+  "login.identity-provider-failed": "Не вдалося завершити вхід через постачальника ідентифікаційних даних.",
   "login.password-label": "Пароль",
   "login.password.submit": "Увійти",
   "login.subtitle": "Введіть пароль Umbrel для входу",

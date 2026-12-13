@@ -1,0 +1,77 @@
+import {useEffect, useState} from 'react'
+import {useTranslation} from 'react-i18next'
+
+import {Button} from '@/components/ui/button'
+
+import {storeAuthToken} from './token-renewal'
+
+const API = '/api/dashboard-oidc'
+export const DASHBOARD_OIDC_COMPLETION_PATH = '/login/oidc-complete'
+
+async function post(path: 'start' | 'complete') {
+	const response = await fetch(`${API}/${path}`, {
+		method: 'POST',
+		mode: 'same-origin',
+		credentials: 'same-origin',
+		redirect: 'error',
+		referrerPolicy: 'same-origin',
+		headers: {'X-Umbrel-OIDC': '1'},
+	})
+	if (!response.ok) throw new Error('Identity sign-in did not complete')
+	return response.json()
+}
+
+export async function completeDashboardOidc() {
+	try {
+		const {dashboardToken} = await post('complete')
+		if (typeof dashboardToken !== 'string' || !dashboardToken) throw new Error('Missing dashboard credential')
+		storeAuthToken(localStorage, dashboardToken)
+		window.location.replace('/')
+	} catch {
+		window.location.replace('/login?oidc=failed')
+	}
+}
+
+export function DashboardOidcButton({disabled}: {disabled: boolean}) {
+	const {t} = useTranslation()
+	const [enabled, setEnabled] = useState(false)
+	const [pending, setPending] = useState(false)
+	const [failed, setFailed] = useState(() => new URLSearchParams(location.search).get('oidc') === 'failed')
+	useEffect(() => {
+		const controller = new AbortController()
+		void fetch(`${API}/status`, {signal: controller.signal, mode: 'same-origin', redirect: 'error'})
+			.then(async (response) => {
+				if (response.ok && (await response.json()).enabled === true) setEnabled(true)
+			})
+			.catch(() => {})
+		return () => controller.abort()
+	}, [])
+	if (!enabled) return null
+
+	async function start() {
+		setPending(true)
+		setFailed(false)
+		try {
+			const {authorizationUrl} = await post('start')
+			const target = new URL(authorizationUrl)
+			if (target.protocol !== 'https:') throw new Error('Invalid identity sign-in destination')
+			window.location.assign(target.href)
+		} catch {
+			setPending(false)
+			setFailed(true)
+		}
+	}
+
+	return (
+		<div className='mt-3 flex flex-col items-center gap-2'>
+			<Button type='button' disabled={disabled || pending} onClick={() => void start()}>
+				{t('login.identity-provider', {defaultValue: 'Sign in with identity provider'})}
+			</Button>
+			{failed && (
+				<p role='status' className='text-center text-13'>
+					{t('login.identity-provider-failed', {defaultValue: 'Identity sign-in could not be completed.'})}
+				</p>
+			)}
+		</div>
+	)
+}

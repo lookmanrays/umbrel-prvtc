@@ -36,7 +36,13 @@ export async function removeDurably(path: string) {
 	await syncDirectory(nodePath.dirname(path))
 }
 
-export async function writeFileDurably(path: string, temporaryPath: string, data: string, mode?: number) {
+export async function writeFileDurably(
+	path: string,
+	temporaryPath: string,
+	data: string,
+	mode?: number,
+	beforeCommit?: () => void,
+) {
 	try {
 		const handle = await fs.open(temporaryPath, 'w', mode)
 		try {
@@ -45,6 +51,8 @@ export async function writeFileDurably(path: string, temporaryPath: string, data
 		} finally {
 			await handle.close()
 		}
+		// The guard may reject after staging but before publishing the replacement.
+		beforeCommit?.()
 		await renameDurably(temporaryPath, path)
 	} catch (error) {
 		await fse.remove(temporaryPath).catch(() => {})
