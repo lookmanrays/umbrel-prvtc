@@ -68,8 +68,12 @@ def verify_storage():
     # Read the existing database and its WAL. Even a clean Hiqlite stop can leave
     # committed initialization records in the WAL.
     with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-        require(db.execute("SELECT id FROM users LIMIT 1").fetchone() is not None,
-                "The expected Hiqlite database has no initialized users")
+        # Rauthy 0.38.3 treats an empty jwks table as first-time bootstrap.
+        has_users, has_signing_keys = db.execute(
+            "SELECT EXISTS(SELECT id FROM users), EXISTS(SELECT kid FROM jwks)"
+        ).fetchone()
+        require(has_users, "The expected Hiqlite database has no initialized users")
+        require(has_signing_keys, "The expected Hiqlite database has no initialized signing keys")
 
 
 def main():
