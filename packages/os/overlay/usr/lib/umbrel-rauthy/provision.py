@@ -10,7 +10,6 @@ import re
 import socket
 import sqlite3
 import ssl
-import stat
 import subprocess
 import sys
 import time
@@ -19,8 +18,9 @@ from urllib.parse import urlsplit
 
 # Python isolated mode excludes the script directory. Import only the installed sibling.
 sys.path.insert(0, "/usr/lib/umbrel-rauthy")
-from start import (CONFIG, DATABASE, MOUNT, SERVICE, STATE, arguments, environment,
-                   require, use_package_directory, verify_data_mount)
+from start import (BOOTSTRAP_EXPORT, CONFIG, DATABASE, SERVICE, STATE, arguments,
+                   environment, read_private_config, require, trusted_file,
+                   use_package_directory, verify_data_mount)
 
 OWNER_INPUT = Path("/run/umbrel-rauthy-first-start.toml")
 RESERVATION = SERVICE / ".first-start"
@@ -32,21 +32,8 @@ SCOPES = {
 }
 
 
-def trusted_file(path, mode, group):
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == group
-            and stat.S_IMODE(info.st_mode) == mode and path.resolve(strict=True) == path,
-            "First-start input or configuration ownership, mode or path is invalid")
-
-
 def input_config(group):
-    device = MOUNT.stat().st_dev
-    for path in (SERVICE, CONFIG.parent):
-        info = path.lstat()
-        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
-                and path.resolve(strict=True) == path and info.st_dev == device,
-                "The provisioning parent or configuration directory is untrusted")
-    trusted_file(OWNER_INPUT, 0o600, 0)
+    trusted_file(OWNER_INPUT, 0, 0, 0o600)
     with OWNER_INPUT.open("rb") as source:
         owner = tomllib.load(source)
     email = owner.get("admin_email", "")
@@ -57,11 +44,9 @@ def input_config(group):
             and re.fullmatch(r"\$argon2id\$v=19\$m=[0-9]+,t=[0-9]+,p=[0-9]+\$[A-Za-z0-9+/]{16,}\$[A-Za-z0-9+/]{32,}", verifier),
             "First start requires a native Argon2id password verifier")
 
-    trusted_file(CONFIG, 0o640, group)
-    with CONFIG.open("rb") as source:
-        config = tomllib.load(source)
-    require(not config.get("bootstrap") and not config.get("dev") and not config.get("secrets_file"),
-            "Keep bootstrap, development and alternate secrets settings out of persistent config")
+    config = read_private_config(group)
+    require(not config.get("bootstrap") and not config.get("dev"),
+            "Keep bootstrap and development settings out of persistent config")
     require(config.get("mfa", {}).get("admin_force_mfa") is True,
             "Explicit administrator MFA is required")
     cluster = config.get("cluster", {})
@@ -81,14 +66,6 @@ def input_config(group):
             and rp.get("rp_origin") == origin and rp.get("rp_id") == url.hostname,
             "The canonical HTTPS issuer and WebAuthn origin must agree")
 
-    for key in ("cert_path", "key_path"):
-        path = Path(config.get("tls", {}).get(key, ""))
-        require(path.parent == CONFIG.parent, "TLS material must be in the private configuration directory")
-        trusted_file(path, 0o640, group)
-    for name in ("secrets.toml", "probe-ca.crt"):
-        path = CONFIG.with_name(name)
-        if os.path.lexists(path):
-            trusted_file(path, 0o640, group)
     ca = CONFIG.with_name("probe-ca.crt")
     context = ssl.create_default_context(cafile=str(ca) if ca.exists() else None)
     return email, verifier, origin, url.hostname, context
@@ -179,11 +156,8 @@ def provision():
                 "The staged identity and signing state is incomplete")
         require(dict(db.execute("SELECT name, expires FROM api_keys")) == dict.fromkeys(SCOPES, expires),
                 "The staged API key expiry contract was not applied")
-    envelope = stage / "bootstrap.secrets.enc"
-    info = envelope.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == account.pw_uid
-            and stat.S_IMODE(info.st_mode) == 0o600 and expires > time.time(),
-            "The generated bootstrap-token envelope is unavailable")
+    trusted_file(stage / BOOTSTRAP_EXPORT, account.pw_uid, account.pw_gid, 0o600, device=stage.stat().st_dev)
+    require(expires > time.time(), "The generated bootstrap tokens have expired")
 
     seed.unlink()
     sync_directory(stage)

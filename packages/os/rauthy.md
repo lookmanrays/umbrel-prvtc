@@ -21,6 +21,13 @@ root-owned. The service uses the verified `state/state_machine/db/hiqlite.db`,
 pins its local database and listener settings, and holds when durable state is
 missing or Hiqlite reports an unclean stop.
 
+Credential files use mode-based access. Keep extended access ACLs off the
+owner input, config, TLS keys and encrypted bootstrap export. Keep default
+ACLs off the Rauthy, configuration and state directories so new files cannot
+inherit named access. Provisioning and ordinary startup verify these rules on
+the effective filesystem and hold when ACL access is present or unverifiable.
+Preserve the same permissions when rotating credentials or restoring files.
+
 ## Owner first start
 
 Use the authenticated local privileged recovery path after the installation's
