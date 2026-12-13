@@ -10,6 +10,7 @@ import FileStore from './modules/utilities/file-store.ts'
 import Migration from './modules/startup-migrations/index.ts'
 import Server from './modules/server/index.ts'
 import User, {type MemberRecord} from './modules/user/user.ts'
+import type {AccountLink} from './modules/user/account-identity.ts'
 import AppStore from './modules/apps/app-store.ts'
 import Apps from './modules/apps/apps.ts'
 import Files from './modules/files/files.ts'
@@ -67,6 +68,7 @@ type StoreSchema = {
 	user: {
 		name: string
 		hashedPassword: string
+		oidcLink?: AccountLink
 		avatarHash?: string
 		totpUri?: string
 		wallpaper?: string

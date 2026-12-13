@@ -7,12 +7,14 @@ import AttemptLimiter from '../utilities/attempt-limiter.ts'
 import * as totp from '../utilities/totp.ts'
 import {removeAccountAvatarDirectory} from './avatar.ts'
 import {OWNER_USER_ID} from './constants.ts'
+import AccountIdentity, {type AccountLink} from './account-identity.ts'
 import {applySshSettings, initialSshSettings} from '../system/ssh.ts'
 
 export type Member = {
 	id: string
 	name: string
 	hashedPassword: string
+	oidcLink?: AccountLink
 	// Samba uses NT password authentication, so it needs a separate plaintext
 	// secret that can be reapplied to the local passdb after an OS update. The
 	// presence of this field means Samba access is enabled for the member.
@@ -34,6 +36,8 @@ export type DeletedMember = {
 	id: string
 	deleted: true
 	cleanupComplete?: true
+	// Reserve the linked subject as well as the native ID.
+	oidcLink?: AccountLink
 }
 
 export type MemberRecord = Member | DeletedMember
@@ -59,6 +63,7 @@ const isDeletedMember = (member: MemberRecord): member is DeletedMember => 'dele
 
 export default class User {
 	#store: Umbreld['store']
+	readonly identity: AccountIdentity
 	logger: Umbreld['logger']
 	#umbreld: Umbreld
 	// Every check of an account's password or 2FA code counts against whoever
@@ -68,6 +73,7 @@ export default class User {
 	#credentialAttempts = new AttemptLimiter()
 	constructor(umbreld: Umbreld) {
 		this.#store = umbreld.store
+		this.identity = new AccountIdentity(this.#store)
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(name.toLowerCase())
 		this.#umbreld = umbreld
@@ -316,9 +322,11 @@ export default class User {
 			if (!record) return
 			found = true
 			if (isDeletedMember(record)) return
+			const tombstone: DeletedMember = {id: userId, deleted: true}
+			if (record.oidcLink) tombstone.oidcLink = record.oidcLink
 			await set(
 				'members',
-				memberRecords.map((member) => (member.id === userId ? {id: userId, deleted: true as const} : member)),
+				memberRecords.map((member) => (member.id === userId ? tombstone : member)),
 			)
 		})
 		if (!found) throw new Error('User not found')
@@ -394,9 +402,7 @@ export default class User {
 			if (!record || !isDeletedMember(record)) return
 			await set(
 				'members',
-				memberRecords.map((member) =>
-					member.id === userId ? {id: userId, deleted: true as const, cleanupComplete: true as const} : member,
-				),
+				memberRecords.map((member) => (member.id === userId ? {...record, cleanupComplete: true as const} : member)),
 			)
 		})
 
