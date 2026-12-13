@@ -1616,6 +1616,8 @@
   "login-with-umbrel.title": "使用 Umbrel 登入",
   "login.greeting": "歡迎回來，{{name}}",
   "login.greeting-short": "歡迎回來",
+  "login.identity-provider": "使用身分識別提供者登入",
+  "login.identity-provider-failed": "無法透過身分識別提供者完成登入。",
   "login.password-label": "密碼",
   "login.password.submit": "登入",
   "login.subtitle": "輸入你的 Umbrel 密碼以登入",

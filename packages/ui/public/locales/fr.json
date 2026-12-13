@@ -1718,6 +1718,8 @@
   "login-with-umbrel.title": "Se connecter avec Umbrel",
   "login.greeting": "Bon retour, {{name}}",
   "login.greeting-short": "Bon retour",
+  "login.identity-provider": "Se connecter avec un fournisseur d’identité",
+  "login.identity-provider-failed": "La connexion via le fournisseur d’identité n’a pas pu aboutir.",
   "login.password-label": "Mot de passe",
   "login.password.submit": "Se connecter",
   "login.subtitle": "Entrez votre mot de passe Umbrel pour vous connecter",

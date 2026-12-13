@@ -73,7 +73,7 @@ export default class FileStore<T extends Serializable> {
 		return store
 	}
 
-	async #write(store: T): Promise<boolean> {
+	async #write(store: T, beforeCommit?: () => void): Promise<boolean> {
 		const rawData = this.#parser.encode(store)
 
 		// Call pre-write hook if provided
@@ -83,7 +83,7 @@ export default class FileStore<T extends Serializable> {
 			// Write atomically
 			const processId = Number(process.pid)
 			const temporaryFilePath = `${this.filePath}.${processId}.${this.#writes++}.tmp`
-			await writeFileDurably(this.filePath, temporaryFilePath, rawData)
+			await writeFileDurably(this.filePath, temporaryFilePath, rawData, undefined, beforeCommit)
 
 			return true
 		} finally {
@@ -92,11 +92,11 @@ export default class FileStore<T extends Serializable> {
 		}
 	}
 
-	async #set<P extends string>(property: StorePath<T, P>, value: DotProp<T, P>) {
+	async #set<P extends string>(property: StorePath<T, P>, value: DotProp<T, P>, beforeCommit?: () => void) {
 		const store = await this.#read()
 		setProperty(store as any, property as string, value)
 
-		return this.#write(store)
+		return this.#write(store, beforeCommit)
 	}
 
 	async #delete<P extends string>(property: StorePath<T, P>): Promise<boolean> {
@@ -153,7 +153,11 @@ export default class FileStore<T extends Serializable> {
 	async getWriteLock(
 		job: (methods: {
 			get: FileStore<T>['get']
-			set: FileStore<T>['set']
+			set: <P extends string>(
+				property: StorePath<T, P>,
+				value: DotProp<T, P>,
+				beforeCommit?: () => void,
+			) => Promise<boolean>
 			delete: FileStore<T>['delete']
 		}) => Promise<void>,
 	): Promise<void> {

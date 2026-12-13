@@ -1718,6 +1718,8 @@
   "login-with-umbrel.title": "Entrar com Umbrel",
   "login.greeting": "Boas-vindas de volta, {{name}}",
   "login.greeting-short": "Boas-vindas de volta",
+  "login.identity-provider": "Entrar com um provedor de identidade",
+  "login.identity-provider-failed": "Não foi possível concluir o login com o provedor de identidade.",
   "login.password-label": "Senha",
   "login.password.submit": "Entrar",
   "login.subtitle": "Digite sua senha do Umbrel para entrar",

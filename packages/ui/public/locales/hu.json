@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Bejelentkezés Umbrel-lel",
   "login.greeting": "Üdv újra, {{name}}!",
   "login.greeting-short": "Üdv újra!",
+  "login.identity-provider": "Bejelentkezés identitásszolgáltatóval",
+  "login.identity-provider-failed": "Az identitásszolgáltatón keresztüli bejelentkezést nem sikerült befejezni.",
   "login.password-label": "Jelszó",
   "login.password.submit": "Bejelentkezés",
   "login.subtitle": "Add meg az Umbrel jelszavad a bejelentkezéshez",

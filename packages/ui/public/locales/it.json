@@ -1718,6 +1718,8 @@
   "login-with-umbrel.title": "Accedi con Umbrel",
   "login.greeting": "Bentornato, {{name}}",
   "login.greeting-short": "Bentornato",
+  "login.identity-provider": "Accedi con un provider di identità",
+  "login.identity-provider-failed": "Non è stato possibile completare l’accesso tramite il provider di identità.",
   "login.password-label": "Password",
   "login.password.submit": "Accedi",
   "login.subtitle": "Inserisci la tua password Umbrel per accedere",

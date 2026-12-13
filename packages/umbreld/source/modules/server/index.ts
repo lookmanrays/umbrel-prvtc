@@ -23,6 +23,8 @@ import createMachineConsoleWebSocketHandler from './machine-console-socket.ts'
 import MachineConsoleSessions from './machine-console-sessions.ts'
 import createMachineAudioWebSocketHandler from './machine-audio-socket.ts'
 import createAppAuthRouter from './app-auth.ts'
+import createDashboardOidcRouter from './dashboard-oidc.ts'
+import {DASHBOARD_OIDC_PATH, readDashboardOidc} from '../auth/dashboard-oidc.ts'
 import {authorizeHttpRequest} from '../auth/http-request.ts'
 import {getSystemDiskUsage} from '../system/system.ts'
 import UploadDiskPreflight from './upload-disk-preflight.ts'
@@ -215,6 +217,12 @@ class Server {
 		// App authentication is served by umbreld. LAN ingress rewrites traffic
 		// from the dedicated browser-facing app-auth port onto this private prefix.
 		this.app.use('/app-auth', createAppAuthRouter(this.umbreld))
+
+		const dashboardOidc = await readDashboardOidc(process.env.UMBREL_DASHBOARD_OIDC_CONFIG).catch(() => {
+			this.logger.error('Dashboard OIDC is held because its private configuration is invalid')
+			return undefined
+		})
+		this.app.use(DASHBOARD_OIDC_PATH, createDashboardOidcRouter(this.umbreld.auth, dashboardOidc))
 
 		// Handle tRPC routes
 		// tRPC also reads form and binary bodies, which no Umbrel client sends. Only
