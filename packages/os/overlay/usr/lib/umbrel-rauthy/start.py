@@ -37,7 +37,7 @@ def mount_at(option, path):
     return rows[0]
 
 
-def verify_storage():
+def verify_data_mount():
     backing = mount_at("--mountpoint", MOUNT)
     require(backing["fstype"] in {"ext4", "zfs"} and "rw" in backing["fs-options"].split(","),
             "The Rugix data mount is not writable persistent storage")
@@ -48,6 +48,9 @@ def verify_storage():
     require(not data_view.is_symlink() and data_view.samefile(PERSISTED),
             "The Umbrel data view does not identify the expected Rugix state")
 
+
+def verify_storage():
+    verify_data_mount()
     require(DATABASE.is_file(), "The expected Hiqlite database is missing")
     active = mount_at("--target", DATABASE)
     require(active["target"] in {str(MOUNT), str(STATE)} and "rw" in active["options"].split(","),
@@ -76,30 +79,41 @@ def verify_storage():
         require(has_signing_keys, "The expected Hiqlite database has no initialized signing keys")
 
 
-def main():
-    try:
-        verify_storage()
-        # Upstream reads a .env file from its working directory or a parent.
-        os.chdir(PACKAGE)
-        require(not any(os.path.lexists(directory / ".env") for directory in (PACKAGE, *PACKAGE.parents)),
-                "The normal Rauthy service cannot use an ambient .env file")
-    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
-        print(f"Umbrel Rauthy held for recovery: {error}", file=sys.stderr)
-        return os.EX_CONFIG
+def use_package_directory():
+    # Upstream reads a .env file from its working directory or a parent.
+    os.chdir(PACKAGE)
+    require(not any(os.path.lexists(directory / ".env") for directory in (PACKAGE, *PACKAGE.parents)),
+            "The normal Rauthy service cannot use an ambient .env file")
 
-    # Pin the storage and listen settings checked above. An inherited restore or bootstrap
-    # environment must never be applied to the normal service.
-    os.execve(BINARY, [BINARY, "serve", "--config-file", str(CONFIG),
-                       "--secrets-file", str(CONFIG.with_name("secrets.toml"))], {
+
+def environment(state):
+    # An inherited restore or bootstrap environment must never be applied.
+    return {
         "HIQLITE": "true",
-        "HQL_DATA_DIR": str(STATE),
+        "HQL_DATA_DIR": str(state),
         "HQL_FILENAME_DB": DATABASE_NAME,
         "HQL_LISTEN_ADDR_API": "127.0.0.1",
         "HQL_LISTEN_ADDR_RAFT": "127.0.0.1",
         "BOOTSTRAP_RECONCILE": "false",
         "LISTEN_ADDRESS": "127.0.0.1",
         "LISTEN_SCHEME": "https",
-    })
+    }
+
+
+def arguments():
+    return [BINARY, "serve", "--config-file", str(CONFIG),
+            "--secrets-file", str(CONFIG.with_name("secrets.toml"))]
+
+
+def main():
+    try:
+        verify_storage()
+        use_package_directory()
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+        print(f"Umbrel Rauthy held for recovery: {error}", file=sys.stderr)
+        return os.EX_CONFIG
+
+    os.execve(BINARY, arguments(), environment(STATE))
 
 
 if __name__ == "__main__":
