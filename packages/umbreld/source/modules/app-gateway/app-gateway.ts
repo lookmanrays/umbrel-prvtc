@@ -17,6 +17,7 @@ import {
 	stripAppGatewayCookies,
 } from '../auth/app-gateway-cookie.ts'
 import {SESSION_DURATION} from '../auth/auth.ts'
+import {lanIngressHeader} from '../server/client-address.ts'
 import readBeforeFailedWrite from '../utilities/read-before-failed-write.ts'
 import {appGatewayErrorPage} from './error-page.ts'
 
@@ -250,7 +251,6 @@ export default class AppGateway {
 
 		const app = express()
 		app.disable('x-powered-by')
-		app.set('trust proxy', 'loopback')
 		app.use(cookieParser())
 		app.post('/umbrel_/api/v1/auth/handoff', express.urlencoded({extended: false}), (request, response) => {
 			this.acceptHandoff(request, response).catch((error) => {
@@ -375,13 +375,31 @@ export default class AppGateway {
 		} catch {}
 	}
 
-	private stripCookies(request: http.IncomingMessage) {
+	private isSecureIngress(request: http.IncomingMessage) {
+		// Plain HTTP arrives through the TCP mux. Only the HTTPS proxy can vouch
+		// for a forwarded scheme; both connections appear to come from loopback.
+		return (
+			request.socket.remoteAddress === '127.0.0.1' &&
+			request.headers[lanIngressHeader.name] === lanIngressHeader.value &&
+			request.headers['x-forwarded-proto'] === 'https'
+		)
+	}
+
+	private prepareUpstreamHeaders(request: http.IncomingMessage, secure: boolean) {
+		delete request.headers[lanIngressHeader.name]
+		if (!this.#config.trustUpstream) {
+			delete request.headers.forwarded
+			request.headers['x-forwarded-proto'] = secure ? 'https' : 'http'
+			if (request.headers.host) request.headers['x-forwarded-host'] = request.headers.host
+			else delete request.headers['x-forwarded-host']
+			request.headers['x-forwarded-for'] = request.socket.remoteAddress
+		}
 		const cookies = stripAppGatewayCookies(request.headers.cookie)
 		if (cookies) request.headers.cookie = cookies
 		else delete request.headers.cookie
 	}
 
-	private async isAuthorized(request: express.Request | http.IncomingMessage) {
+	private async isAuthorized(request: express.Request | http.IncomingMessage, secure: boolean) {
 		if (!this.#config.auth) return
 		const url = request.url ?? '/'
 		const path = url.slice(0, url.includes('?') ? url.indexOf('?') : url.length)
@@ -389,11 +407,8 @@ export default class AppGateway {
 
 		const token =
 			'cookies' in request
-				? appGatewayTokenFromRequest(request as express.Request)
-				: appGatewayTokenFromCookieHeader(
-						request.headers.cookie,
-						request.socket.remoteAddress === '127.0.0.1' && request.headers['x-forwarded-proto'] === 'https',
-					)
+				? appGatewayTokenFromRequest(request as express.Request, secure)
+				: appGatewayTokenFromCookieHeader(request.headers.cookie, secure)
 		const principal = await this.#umbreld.auth.authenticate(token, 'app-gateway')
 		await this.#umbreld.auth.authorizeApp(principal, this.#config.appId)
 		return principal
@@ -401,15 +416,17 @@ export default class AppGateway {
 
 	private async acceptHandoff(request: express.Request, response: express.Response) {
 		if (typeof request.body?.handoff !== 'string') return response.status(400).send('Invalid handoff')
+		const secure = this.isSecureIngress(request)
 		const handoff = await this.#umbreld.auth.consumeAppHandoff(this.#config.appId, request.body.handoff)
-		setAppGatewayCookie(response, request, handoff.appGatewayToken, new Date(Date.now() + SESSION_DURATION))
+		setAppGatewayCookie(response, {secure}, handoff.appGatewayToken, new Date(Date.now() + SESSION_DURATION))
 		response.redirect(safeRedirect(request.body.r))
 	}
 
 	private async handleRequest(request: express.Request, response: express.Response) {
+		const secure = this.isSecureIngress(request)
 		request.url = upstreamRequestTarget(request.url)
 		try {
-			await this.isAuthorized(request)
+			await this.isAuthorized(request, secure)
 		} catch {
 			if (this.#appLoginOrigin) {
 				const searchParams = new URLSearchParams({
@@ -435,7 +452,7 @@ export default class AppGateway {
 			} else {
 				host = hostWithPort(request.hostname, 2000)
 			}
-			response.redirect(`${request.protocol}://${host}/app-auth?${searchParams}`)
+			response.redirect(`${secure ? 'https' : 'http'}://${host}/app-auth?${searchParams}`)
 			return
 		}
 		// The client may have gone away while it was being authorized. The proxy only
@@ -446,12 +463,7 @@ export default class AppGateway {
 		// upstream request, rather than using the proxyReq event. httpxy skips that event
 		// for requests with an Expect header, since Node has already sent their
 		// headers by then.
-		if (!this.#config.trustUpstream) {
-			request.headers['x-forwarded-proto'] = request.protocol
-			if (request.headers.host) request.headers['x-forwarded-host'] = request.headers.host
-			request.headers['x-forwarded-for'] = request.socket.remoteAddress
-		}
-		this.stripCookies(request)
+		this.prepareUpstreamHeaders(request, secure)
 		this.#proxy(request, response, (error) => {
 			if (error) this.sendUpstreamError(response, error)
 			// The proxy declines requests whose URL it can't read a path from
@@ -460,16 +472,17 @@ export default class AppGateway {
 	}
 
 	private async handleUpgrade(request: http.IncomingMessage, socket: net.Socket, head: Buffer) {
+		const secure = this.isSecureIngress(request)
 		request.url = upstreamRequestTarget(request.url ?? '/')
 		const appAccessRevision = this.#umbreld.auth.appAccessRevision
-		const principal = await this.isAuthorized(request)
+		const principal = await this.isAuthorized(request, secure)
 		// Re-check and register synchronously after asynchronous authentication so
 		// session or app-share revocation cannot race a late app WebSocket into
 		// the upstream proxy.
 		if (principal && !this.#umbreld.auth.registerAppSocket(principal, this.#config.appId, socket, appAccessRevision)) {
 			return
 		}
-		this.stripCookies(request)
+		this.prepareUpstreamHeaders(request, secure)
 		this.#proxy.upgrade(request as express.Request, socket, head)
 	}
 }
