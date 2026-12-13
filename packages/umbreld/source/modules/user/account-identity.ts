@@ -1,7 +1,7 @@
 import {z} from 'zod'
 
 import type Umbreld from '../../index.ts'
-import {OWNER_USER_ID} from './constants.ts'
+import {isValidMemberId, OWNER_USER_ID} from './constants.ts'
 
 const oidcSubjectSchema = z.object({
 	issuer: z.string().refine((issuer) => {
@@ -38,13 +38,15 @@ const activeAccountSchema = z.object({
 	oidcLink: accountLinkSchema.optional(),
 })
 
+const memberIdSchema = z.string().refine(isValidMemberId)
+
 const accountStateSchema = z.object({
 	user: activeAccountSchema,
 	members: z
 		.array(
 			z.union([
-				activeAccountSchema.extend({id: z.string().min(1), deleted: z.undefined()}),
-				z.object({id: z.string().min(1), deleted: z.literal(true), oidcLink: accountLinkSchema.optional()}),
+				activeAccountSchema.extend({id: memberIdSchema, deleted: z.undefined()}),
+				z.object({id: memberIdSchema, deleted: z.literal(true), oidcLink: accountLinkSchema.optional()}),
 			]),
 		)
 		.default([]),

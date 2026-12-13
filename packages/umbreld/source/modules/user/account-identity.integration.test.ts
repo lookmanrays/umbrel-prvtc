@@ -1,4 +1,4 @@
-import {writeFile} from 'node:fs/promises'
+import {readFile, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
@@ -49,6 +49,14 @@ test('reads legacy accounts without creating a link or changing their state', as
 	expect(await store.get('members')).toEqual(members)
 	await expect(identity.bindVerifiedSubject('Birch', subject)).rejects.toThrow('Account is unavailable')
 	await expect(identity.bindVerifiedSubject('Unknown', subject)).rejects.toThrow('Account is unavailable')
+})
+
+test('preserves the case, digits and suffix of a valid legacy member ID', async () => {
+	const id = 'cEDar2-07'
+	await store.set('members', [{...members[0]!, id}, ...members.slice(1)])
+	await identity.bindVerifiedSubject(id, subject)
+	expect(await identity.resolveOidcSubject(subject)).toMatchObject({accountId: id, role: 'member'})
+	expect(await identity.getAccountAccess(id.toLowerCase())).toBeUndefined()
 })
 
 test('persists exact issuer and subject, with owner capability derived only from the native owner ID', async () => {
@@ -130,6 +138,25 @@ test('rejects duplicate identities and unsupported versions without overwriting 
 	await store.set('members', [{...members[0]!, oidcLink: {...activeLink, version: 2} as unknown as AccountLink}])
 	expect(await identity.getAccountAccess('Cedar')).toBeUndefined()
 	await expect(identity.bindVerifiedSubject('Cedar', subject)).rejects.toThrow('Invalid account identity state')
+})
+
+const malformedId = 'Cedar_2'
+test.each([
+	{kind: 'active member', record: {...members[0]!, id: malformedId}},
+	{kind: 'tombstone', record: {id: malformedId, deleted: true as const, cleanupComplete: true as const}},
+])('fails closed without changing YAML for a malformed $kind ID', async ({record}) => {
+	await store.set('members', [record, ...members.slice(1)])
+	const unlinkedYaml = await readFile(store.filePath, 'utf8')
+	expect(await identity.getAccountAccess(malformedId)).toBeUndefined()
+	await expect(identity.bindVerifiedSubject(malformedId, subject)).rejects.toThrow('Invalid account identity state')
+	expect(await readFile(store.filePath, 'utf8')).toBe(unlinkedYaml)
+
+	await store.set('members', [{...record, oidcLink: activeLink}, ...members.slice(1)])
+	const linkedYaml = await readFile(store.filePath, 'utf8')
+	expect(await identity.resolveOidcSubject(subject)).toBeUndefined()
+	expect(await identity.getAccountAccess('Maple')).toBeUndefined()
+	await expect(identity.bindVerifiedSubject('Maple', otherSubject)).rejects.toThrow('Invalid account identity state')
+	expect(await readFile(store.filePath, 'utf8')).toBe(linkedYaml)
 })
 
 test('does not resolve a link when the owner record is missing or the store cannot be parsed', async () => {
