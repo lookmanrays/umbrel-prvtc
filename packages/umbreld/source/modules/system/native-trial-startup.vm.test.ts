@@ -65,11 +65,13 @@ test('keeps a recovery boot provisional and then upgrades Beta 4 in place', asyn
 	await vm.waitForStartup()
 	expect(await vm.unauthenticatedClient.hardware.raid.checkRaidMountFailure.query()).toBe(true)
 	expect(await vm.unauthenticatedClient.user.exists.query()).toBe(false)
+	expect(Array.isArray(await vm.unauthenticatedClient.hardware.internalStorage.getDevices.query())).toBe(true)
+	expect(await vm.unauthenticatedClient.systemNg.device.getIdentity.query()).toBeDefined()
 	expect(await getRugixState(vm)).toMatchObject({activeGroup: 'b', defaultGroup: 'a'})
 
 	// Next reboot returns to the original slot, owner and file. Restage a clean
 	// candidate and verify the same owner and file after commit and another boot.
-	await rebootAndWaitForUmbreld(vm, () => reboot(vm))
+	await rebootAndWaitForUmbreld(vm, () => vm.unauthenticatedClient.system.restart.mutate())
 	expect(await getRugixState(vm)).toMatchObject({activeGroup: 'a', defaultGroup: 'a'})
 	expect((await vm.api.get(`files/download?path=${markerPath}`, {responseType: 'text'})).body).toBe(content)
 	expect(await readDockerMarker()).toBe('Synthetic Docker state')

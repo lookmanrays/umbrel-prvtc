@@ -1,3 +1,4 @@
+import {access} from 'node:fs/promises'
 import readline from 'node:readline'
 import type {Readable} from 'node:stream'
 
@@ -11,8 +12,21 @@ export async function getBootFlow() {
 	return (await readRugixBoot())?.bootFlow
 }
 
+// Installed or live Rugix can exist even if its status command cannot report a boot flow.
+export async function hasRugixInstallation() {
+	for (const marker of ['/etc/rugix/system.toml', '/run/rugix']) {
+		try {
+			await access(marker)
+			return true
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+		}
+	}
+	return false
+}
+
 export async function readRugixBoot() {
-	const {stdout} = await $({stderr: 'ignore'})`rugix-ctrl system info --json`
+	const {stdout} = await $({stderr: 'ignore', timeout: 10_000})`rugix-ctrl system info --json`
 	return JSON.parse(stdout).boot as {bootFlow?: string; activeGroup?: string; defaultGroup?: string} | undefined
 }
 

@@ -2,6 +2,7 @@ import {mkdtemp, readdir, rm} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import fse from 'fs-extra'
 import {AbortError} from 'p-retry'
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
 
@@ -10,8 +11,9 @@ import appEnvironment from '../apps/legacy-compat/app-environment.ts'
 import {readRugixBoot} from '../update/rugix.ts'
 import {commitOsPartition, reboot} from './system.ts'
 
-const {findMount, overlayMarker, statPath, stateDirectory, realStat} = vi.hoisted(() => ({
+const {findMount, overlayMarker, statPath, stateDirectory, realStat, rugixMarker} = vi.hoisted(() => ({
 	findMount: vi.fn(),
+	rugixMarker: vi.fn(),
 	overlayMarker: vi.fn(),
 	statPath: vi.fn(),
 	stateDirectory: vi.fn(),
@@ -28,8 +30,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 	realStat.fn = fs.stat
 	return {
 		...fs,
-		access: (name: string) =>
-			name === '/run/rugix/state/.rugix/overlay-fallback-error.log' ? overlayMarker() : fs.access(name),
+		access: (name: string) => {
+			if (name === '/run/rugix/state/.rugix/overlay-fallback-error.log') return overlayMarker()
+			if (name === '/etc/rugix/system.toml' || name === '/run/rugix') return rugixMarker(name)
+			return fs.access(name)
+		},
 		stat: (...args: Parameters<typeof fs.stat>) => statPath(...args),
 		lstat: (name: string) => (name === '/data/umbrel-os' ? stateDirectory() : fs.lstat(name)),
 	}
@@ -89,6 +94,7 @@ beforeEach(async () => {
 			return mountedDirectory
 		throw new Error(`Unexpected stat: ${name}`)
 	})
+	rugixMarker.mockReset().mockRejectedValue(Object.assign(new Error('No Rugix marker'), {code: 'ENOENT'}))
 	stateDirectory.mockReset().mockResolvedValue({isDirectory: () => true})
 	overlayMarker.mockReset().mockRejectedValue(Object.assign(new Error('No fallback'), {code: 'ENOENT'}))
 	vi.mocked(readRugixBoot).mockReset().mockResolvedValue(trial)
@@ -138,11 +144,31 @@ test.each(['ext4', 'zfs'])('commits after required %s startup and removes the pr
 	expect(await readdir(dataDirectory)).toEqual([])
 })
 
-test('leaves marked RAM recovery provisional while the dashboard starts', async () => {
+test('starts the recovery dashboard supervisor without ordinary data writers', async () => {
 	vi.mocked(umbreld.hardware.raid.checkRaidMountFailure).mockResolvedValue(true)
+	findMount.mockResolvedValue({stdout: 'tmpfs'})
+
 	await umbreld.start()
+
+	expect(umbreld.auth.start).toHaveBeenCalledOnce()
+	expect(umbreld.lanIngress.start).toHaveBeenCalledOnce()
 	expect(umbreld.server.start).toHaveBeenCalledOnce()
+	expect(umbreld.migration.start).not.toHaveBeenCalled()
+	expect(umbreld.files.start).not.toHaveBeenCalled()
+	expect(umbreld.hardware.start).not.toHaveBeenCalled()
+	expect(umbreld.appStore.start).not.toHaveBeenCalled()
+	expect(umbreld.apps.start).not.toHaveBeenCalled()
+	expect(umbreld.update.start).not.toHaveBeenCalled()
 	expect(commitOsPartition).not.toHaveBeenCalled()
+})
+
+test('rejects marked recovery when the effective daemon directory is not backed by RAM', async () => {
+	vi.mocked(umbreld.hardware.raid.checkRaidMountFailure).mockResolvedValue(true)
+	findMount.mockResolvedValue({stdout: 'ext4'})
+
+	await expect(umbreld.start()).rejects.toThrow('RAM-backed recovery data directory')
+	expect(umbreld.auth.start).not.toHaveBeenCalled()
+	expect(umbreld.server.start).not.toHaveBeenCalled()
 })
 
 test('leaves an in-memory root overlay provisional on a real data mount', async () => {
@@ -152,12 +178,15 @@ test('leaves an in-memory root overlay provisional on a real data mount', async 
 	expect(commitOsPartition).not.toHaveBeenCalled()
 })
 
-test.each(['tmpfs rw', 'ext4 ro'])('blocks native migrations when the mount is %s', async (mount) => {
-	mountOptions(mount)
-	await expect(umbreld.start()).rejects.toThrow('not writable persistent storage')
-	expect(umbreld.migration.start).not.toHaveBeenCalled()
-	expect(commitOsPartition).not.toHaveBeenCalled()
-})
+test.each(['tmpfs rw', 'ext4 ro', 'ext4 rw\ntmpfs rw'])(
+	'blocks native migrations when the mount is %s',
+	async (mount) => {
+		mountOptions(mount)
+		await expect(umbreld.start()).rejects.toThrow('not writable persistent storage')
+		expect(umbreld.migration.start).not.toHaveBeenCalled()
+		expect(commitOsPartition).not.toHaveBeenCalled()
+	},
+)
 
 test('blocks native migrations when the data bind points to a different directory on the same filesystem', async () => {
 	statPath.mockImplementation(async (name: string) =>
@@ -223,12 +252,73 @@ test('does not commit regular boots or malformed trial state', async () => {
 	expect(findMount).toHaveBeenCalledTimes(3)
 })
 
-test('legacy Mender startup keeps its separate commit and reboot path', async () => {
-	vi.mocked(readRugixBoot).mockResolvedValue({...trial, bootFlow: 'mender-grub'})
-	vi.mocked(umbreld.migration.start).mockResolvedValueOnce({reboot: true, failed: false})
+test.each(['command failed', 'missing boot field'])(
+	'installed Rugix qualifies storage when status is indeterminate (%s)',
+	async (mode) => {
+		rugixMarker.mockResolvedValue(undefined)
+		if (mode === 'command failed') vi.mocked(readRugixBoot).mockRejectedValue(new Error('Rugix status failed'))
+		else vi.mocked(readRugixBoot).mockResolvedValue(undefined)
+		mountOptions('tmpfs rw')
+
+		await expect(umbreld.start()).rejects.toThrow('not writable persistent storage')
+		expect(umbreld.migration.start).not.toHaveBeenCalled()
+		expect(commitOsPartition).not.toHaveBeenCalled()
+	},
+)
+
+test('runtime Rugix evidence requires storage admission even without the installed configuration', async () => {
+	rugixMarker
+		.mockRejectedValueOnce(Object.assign(new Error('Missing config'), {code: 'ENOENT'}))
+		.mockResolvedValueOnce(undefined)
+	vi.mocked(readRugixBoot).mockResolvedValue(undefined)
+
 	await umbreld.start()
-	expect(vi.mocked(umbreld.migration.start).mock.calls).toEqual([['mender-grub']])
-	expect(vi.mocked(commitOsPartition).mock.calls).toEqual([[umbreld]])
+
+	expect(rugixMarker.mock.calls).toEqual([['/etc/rugix/system.toml'], ['/run/rugix']])
+	expect(umbreld.migration.start).toHaveBeenCalledOnce()
+	expect(findMount).toHaveBeenCalledTimes(3)
+	expect(commitOsPartition).not.toHaveBeenCalled()
+})
+
+test('standalone startup works without Rugix markers or status', async () => {
+	vi.mocked(readRugixBoot).mockRejectedValue(new Error('No Rugix binary'))
+	await umbreld.start()
+
+	expect(umbreld.server.start).toHaveBeenCalledOnce()
+	expect(findMount).not.toHaveBeenCalled()
+	expect(commitOsPartition).not.toHaveBeenCalled()
+})
+
+test('an overlay fallback cannot admit ordinary writers with an unusable data directory', async () => {
+	overlayMarker.mockResolvedValue(undefined)
+	// Keep the mount identity injected as valid but remove the disposable
+	// effective directory so the real write probe fails.
+	await rm(dataDirectory, {recursive: true})
+	await expect(umbreld.start()).rejects.toMatchObject({code: 'ENOENT'})
+	expect(umbreld.migration.start).not.toHaveBeenCalled()
+	expect(commitOsPartition).not.toHaveBeenCalled()
+})
+
+test('legacy Mender keeps its actual migration commit and reboot path', async () => {
+	vi.mocked(readRugixBoot).mockResolvedValue({...trial, bootFlow: 'mender-grub'})
+	vi.mocked(umbreld.migration.start).mockRestore()
+	vi.spyOn(fse, 'lstat').mockResolvedValueOnce({isSymbolicLink: () => true} as never)
+	vi.mocked(umbreld.store.get).mockResolvedValue(0 as never)
+	vi.spyOn(umbreld.store, 'set').mockResolvedValue(true)
+
+	await umbreld.start()
+
+	expect(vi.mocked(commitOsPartition).mock.calls).toEqual([[umbreld], [umbreld]])
 	expect(reboot).toHaveBeenCalledOnce()
 	expect(umbreld.apps.start).not.toHaveBeenCalled()
+})
+
+test('an unreadable Rugix status cannot clear a Mender transition through native commit', async () => {
+	rugixMarker.mockResolvedValue(undefined)
+	vi.mocked(readRugixBoot).mockRejectedValue(new Error('Rugix info unavailable'))
+	stateDirectory.mockResolvedValue({isDirectory: () => false})
+	await expect(umbreld.start()).rejects.toThrow('native persistent state layout')
+	expect(umbreld.migration.start).not.toHaveBeenCalled()
+	expect(commitOsPartition).not.toHaveBeenCalled()
+	expect(reboot).not.toHaveBeenCalled()
 })

@@ -39,7 +39,7 @@ import {
 	waitForSystemTime,
 	reboot,
 } from './modules/system/system.ts'
-import {readRugixBoot} from './modules/update/rugix.ts'
+import {hasRugixInstallation, readRugixBoot} from './modules/update/rugix.ts'
 import {checkNativeTrialStorage} from './modules/system/native-trial-storage.ts'
 import {cleanupFactoryResetBackups} from './modules/system/factory-reset.ts'
 import {applySshSettings, readWhatSshGoesBy, type SshSettings} from './modules/system/ssh.ts'
@@ -270,17 +270,29 @@ export default class Umbreld {
 		})
 		const bootFlow = boot?.bootFlow
 		const nativeBoot = boot?.bootFlow === 'grub'
+		const legacyBoot = bootFlow === 'mender-grub' || bootFlow === 'rpi-tryboot'
 		const knownGroups =
 			(boot?.activeGroup === 'a' || boot?.activeGroup === 'b') &&
 			(boot.defaultGroup === 'a' || boot.defaultGroup === 'b')
 		const nativeTrial = nativeBoot && knownGroups && boot.activeGroup !== boot.defaultGroup
-		const persistentStorage = nativeBoot && (nativeTrial || !knownGroups) && (await checkNativeTrialStorage(this))
 
-		// These boot flows have their own legacy commit and migration sequence.
-		if (bootFlow === 'mender-grub' || bootFlow === 'rpi-tryboot') await commitOsPartition(this)
+		// A failed status query on installed Rugix cannot admit ordinary startup writers.
+		const needsStorageCheck = nativeTrial || (nativeBoot ? !knownGroups : !legacyBoot && (await hasRugixInstallation()))
+		const storage = needsStorageCheck ? await checkNativeTrialStorage(this) : undefined
 
 		// Give Rugix's RAM-backed state more room if the data mount failed at boot (non-blocking)
 		enlargeRunInRecoveryMode(this)
+		if (storage === 'data-recovery') {
+			// Start the existing recovery UI and its on-demand diagnostics. Do not
+			// run normal startup writers against Rugix's RAM-backed user state.
+			await this.auth.start()
+			await this.lanIngress.start()
+			await this.server.start()
+			return
+		}
+
+		// These boot flows have their own legacy commit and migration sequence.
+		if (legacyBoot) await commitOsPartition(this)
 
 		// Set ondemand cpu governor for Raspberry Pi (non-blocking)
 		setupPiCpuGovernor(this)
@@ -406,7 +418,7 @@ export default class Umbreld {
 		this.photos.start().catch((error) => this.logger.error('Failed to start Photos', error))
 		await this.search.start()
 
-		if (nativeTrial && persistentStorage && !migrationResult.failed && appEnvironmentReady) {
+		if (nativeTrial && storage === 'persistent' && !migrationResult.failed && appEnvironmentReady) {
 			try {
 				// Recheck storage and the current trial after required startup has completed.
 				const current = await readRugixBoot()
@@ -414,7 +426,7 @@ export default class Umbreld {
 					current?.bootFlow === 'grub' &&
 					current.activeGroup === boot.activeGroup &&
 					current.defaultGroup === boot.defaultGroup &&
-					(await checkNativeTrialStorage(this))
+					(await checkNativeTrialStorage(this)) === 'persistent'
 				) {
 					await commitOsPartition(this)
 				}
