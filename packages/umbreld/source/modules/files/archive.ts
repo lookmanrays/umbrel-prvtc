@@ -262,8 +262,11 @@ export default class Archive {
 		//
 		// It is made beside what goes into it, in the directory those are in,
 		// held open.
-		await using entry = await this.#umbreld.files.holdEntry(virtualPaths[0], userId)
-		const {directory} = entry
+		await using directory = await this.#umbreld.files.holdDirectory(
+			nodePath.posix.dirname(virtualPaths[0]),
+			userId,
+			'write',
+		)
 		const baseZipPath = nodePath.join(nodePath.dirname(systemPaths[0]), this.zipName(systemPaths))
 		let zipPath = ''
 		let zipFile: Awaited<ReturnType<typeof open>> | undefined
@@ -320,70 +323,66 @@ export default class Archive {
 
 	// Unarchives an archive
 	async unarchive(virtualPath: string, userId: string = OWNER_USER_ID) {
-		// Authorize before consulting Cloud-aware advisory operations.
-		const systemPath = await this.#umbreld.files.virtualToSystemPath(virtualPath, userId)
+		virtualPath = this.#umbreld.files.normalizeVirtualPath(virtualPath)
 
-		// Check if operation is allowed
+		// Hold the input through its read grant before consulting the operation policy.
+		await using source = await this.#umbreld.files.holdEntry(virtualPath, userId)
+		const {systemPath} = source
 		const allowedOperations = await this.#umbreld.files.getAllowedOperations(virtualPath, userId)
 		if (!allowedOperations.includes('unarchive')) {
 			await this.#umbreld.files.assertCloudMutablePath(virtualPath, userId)
 			throw new Error('[operation-not-allowed]')
 		}
 
-		// The archive is extracted next to itself, so authorize the containing directory.
-		await this.#umbreld.files.virtualToSystemPath(nodePath.posix.dirname(virtualPath), userId)
+		// Bind the selected file as well as its directory. unar looks beside
+		// the archive for additional volumes.
+		const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+		await using archive = await open(source.path, flags)
+		if (!(await archive.stat()).isFile()) throw new Error('[not-a-file]')
+		const sourceDirectory = nodePath.dirname(systemPath)
 
-		// Calculate target directory, beside the archive in the folder it is in,
-		// which is held open
-		await using archive = await this.#umbreld.files.holdEntry(virtualPath, userId)
-		const folder = archive.directory
+		// The output is created beside the archive through a separate write grant.
+		await using destination = await this.#umbreld.files.holdDirectory(
+			nodePath.posix.dirname(virtualPath),
+			userId,
+			'write',
+		)
 		const {name} = this.#umbreld.files.splitExtension(systemPath)
-		let targetDirectory = nodePath.join(nodePath.dirname(systemPath), name)
-		targetDirectory = await this.#umbreld.files.getUniqueName(targetDirectory, {directory: folder})
+		let targetDirectory = nodePath.join(sourceDirectory, name)
+		targetDirectory = await this.#umbreld.files.getUniqueName(targetDirectory, {directory: destination})
 		targetDirectory = await this.#umbreld.files.authorizeWritableDestinationSystemPath(targetDirectory, userId)
 
-		// Unarchive
-		// TODO: Add progress reporting
-		// unar runs sandboxed as root, seeing only the archive's folder, which
-		// it can read, and the target directory. As root it can read any
-		// archive and write wherever the user asked, whoever owns the folders
-		// on the way there, as it could before it was sandboxed. The target is
-		// made here because unar can't create it in a folder it can only read.
-		// The user database is what unar needs to read ZIPs.
-		//
-		// It is shown the folder and not the archive alone because an archive
-		// can be split across several files, which unar finds beside the one it
-		// is given.
-		//
-		// Both are what umbreld holds open, and not whatever is at their paths
-		// by the time unar starts.
-		await fse.mkdir(folder.entryAt(targetDirectory))
-		await using target = await folder.hold(nodePath.basename(targetDirectory))
+		// Keep the writable mount separate from the input directory in the sandbox.
+		const output = '/archive-output'
+		await fse.mkdir(destination.entryAt(targetDirectory))
+		await using target = await destination.hold(nodePath.basename(targetDirectory))
 		try {
-			await sandboxed('unar', ['-force-overwrite', '-no-directory', '-output-directory', targetDirectory, systemPath], {
+			await sandboxed('unar', ['-force-overwrite', '-no-directory', '-output-directory', output, systemPath], {
 				network: false,
 				gpu: false,
-				readablePaths: [folder.at(nodePath.dirname(systemPath)), '/etc/passwd'],
-				writablePaths: [target.at(targetDirectory)],
+				readablePaths: [
+					source.directory.at(sourceDirectory),
+					{path: systemPath, descriptor: archive.fd},
+					'/etc/passwd',
+				],
+				writablePaths: [target.at(output)],
 				// Enough for the largest dictionaries archives are made with
 				memoryLimit: 4 * GiB,
 				user: 'root',
 			})
 		} catch (error) {
 			// Nothing came out of it: leave no empty folder behind
-			await fse.rmdir(folder.entryAt(targetDirectory)).catch(() => {})
+			await fse.rmdir(destination.entryAt(targetDirectory)).catch(() => {})
 			throw error
 		} finally {
-			// What was extracted, in full or in part, belongs to the owner of
-			// the user's files, like anything else of theirs. Links are handed
-			// over, never followed. This fails where mount options supply the
-			// ownership, as on exFAT or a network share, which is fine there.
+			// What was extracted, in full or in part, belongs to the owner of the
+			// user's files. Leave symlink targets alone when changing ownership.
 			const {userId, groupId} = this.#umbreld.files.fileOwner
-			await sandboxed('chown', ['--recursive', '--no-dereference', `${userId}:${groupId}`, targetDirectory], {
+			await sandboxed('chown', ['--recursive', '--no-dereference', `${userId}:${groupId}`, output], {
 				network: false,
 				gpu: false,
 				readablePaths: [],
-				writablePaths: [target.at(targetDirectory)],
+				writablePaths: [target.at(output)],
 				user: 'root',
 			}).catch(() => {})
 		}

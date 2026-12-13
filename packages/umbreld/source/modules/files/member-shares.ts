@@ -23,14 +23,25 @@ export type MemberShare = {
 	sharedWith: 'all' | string[]
 }
 
+export type SharedPathAccess = 'read' | 'write'
+export type SharedPathDecision = {access: 'deny'} | {access: SharedPathAccess; root: string}
+
+// Both decisions and discovery come from the same native authority.
+export type SharedPathGrants = {
+	authorize(userId: string, path: string, operation: SharedPathAccess): Promise<SharedPathDecision>
+	listPaths(userId: string): Promise<readonly string[]>
+}
+
 export default class MemberShares {
 	#umbreld: Umbreld
+	#grants?: SharedPathGrants
 	logger: Umbreld['logger']
 	#removeFileChangeListener?: () => void
 	#watcherShares: AsyncBurstCache<MemberShare[]>
 
-	constructor(umbreld: Umbreld) {
+	constructor(umbreld: Umbreld, grants?: SharedPathGrants) {
 		this.#umbreld = umbreld
+		this.#grants = grants
 		this.#watcherShares = new AsyncBurstCache(() => this.list(), WATCHER_SNAPSHOT_TTL_MS)
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(`files:${name.toLocaleLowerCase()}`)
@@ -166,6 +177,36 @@ export default class MemberShares {
 		return matching.sort((a, b) => b.path.length - a.path.length)[0]
 	}
 
+	#isShareRoot(path: string) {
+		return (
+			path === this.#umbreld.files.normalizeVirtualPath(path) &&
+			(path === '/Home' || path.startsWith('/Home/') || path === '/External' || path === '/Network')
+		)
+	}
+
+	async authorize(virtualPath: string, userId: string, operation: SharedPathAccess): Promise<SharedPathDecision> {
+		if (userId === OWNER_USER_ID) return {access: 'deny'}
+		const path = this.#umbreld.files.normalizeVirtualPath(virtualPath)
+		const decision = this.#grants
+			? await this.#grants.authorize(userId, path, operation)
+			: await this.shareGrantFor(path, userId).then(
+					(share): SharedPathDecision => (share ? {access: 'write', root: share.path} : {access: 'deny'}),
+				)
+		if (decision.access === 'deny' || (operation === 'write' && decision.access !== 'write')) return {access: 'deny'}
+		if (!this.#isShareRoot(decision.root) || (path !== decision.root && !path.startsWith(`${decision.root}/`))) {
+			return {access: 'deny'}
+		}
+		return decision
+	}
+
+	async sharedPathsFor(userId: string): Promise<string[]> {
+		if (userId === OWNER_USER_ID) return []
+		const paths = this.#grants
+			? await this.#grants.listPaths(userId)
+			: (await this.listForUser(userId)).map(({path}) => path)
+		return paths.filter((path) => this.#isShareRoot(path))
+	}
+
 	// The names of the immediate children of `virtualPath` a member may see
 	// while navigating down toward the paths shared with them (e.g. with
 	// /Home/Photos/holiday shared, /Home lists just 'Photos'). Returns undefined
@@ -176,8 +217,8 @@ export default class MemberShares {
 		if (path === '/') return undefined
 		const prefix = `${path}/`
 		const children = new Set<string>()
-		for (const share of await this.listForUser(userId)) {
-			if (share.path.startsWith(prefix)) children.add(share.path.slice(prefix.length).split('/')[0])
+		for (const path of await this.sharedPathsFor(userId)) {
+			if (path.startsWith(prefix)) children.add(path.slice(prefix.length).split('/')[0])
 		}
 		if (children.size === 0) return undefined
 		return [...children]

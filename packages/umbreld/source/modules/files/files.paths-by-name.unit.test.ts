@@ -16,7 +16,7 @@ const uses = {
 	'apps/apps.ts': 1,
 	'backups/backups.ts': 1,
 	'files/api.ts': 2,
-	'files/archive.ts': 4,
+	'files/archive.ts': 2,
 	'files/favorites.ts': 1,
 	'files/files.ts': 21,
 	'files/member-shares.ts': 2,
