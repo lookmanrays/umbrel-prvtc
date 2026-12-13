@@ -60,6 +60,7 @@ import type {SharedWith} from '@/modules/user-sharing/new-user-access'
 import {systemAppsKeyed} from '@/providers/apps'
 import {OwnerAccountPanel, type OwnerPanel} from '@/routes/settings/_components/owner-account-panel'
 import {BackButton, SectionLabel, useSettingsDialogProps} from '@/routes/settings/_components/shared'
+import {UsersAccessPanel, type UsersAccessData} from '@/routes/settings/_components/users-access-panel'
 import {ManagedSessionsPanel} from '@/routes/settings/sessions'
 import {RouterOutput, trpcReact} from '@/trpc/trpc'
 import {sleep} from '@/utils/misc'
@@ -77,6 +78,7 @@ type NewUserInheritedAccess = {
 }
 type LocalView =
 	| {view: 'list'}
+	| {view: 'access'; sessionAccountId?: string}
 	| {view: 'add'; inheritedAccess: NewUserInheritedAccess}
 	| {view: 'edit'; userId: string}
 	| {view: 'created'; userId: string; name: string; password: string; avatarUrl?: string}
@@ -165,7 +167,7 @@ function useUserShares(memberIds: string[], enabled: boolean) {
 	}
 }
 
-export default function UsersDialog() {
+export default function UsersDialog({ownerAccess}: {ownerAccess?: UsersAccessData} = {}) {
 	const {t, i18n} = useTranslation()
 	const dialogProps = useSettingsDialogProps()
 	const utils = trpcReact.useUtils()
@@ -176,7 +178,20 @@ export default function UsersDialog() {
 	const navigate = useNavigate()
 	const [localView, setLocalView] = useState<LocalView>({view: 'list'})
 	const ownerPanel = searchParams.get('ownerPanel')
-	const view: View = isOwnerPanel(ownerPanel) ? {view: 'owner', panel: ownerPanel} : localView
+	const currentUserQ = trpcReact.user.get.useQuery(undefined, {enabled: ownerAccess !== undefined})
+	const access = currentUserQ.isSuccess && currentUserQ.data?.role === 'owner' ? ownerAccess : undefined
+	const view: View = isOwnerPanel(ownerPanel)
+		? {view: 'owner', panel: ownerPanel}
+		: localView.view === 'access' && !access
+			? {view: 'list'}
+			: localView
+	const sessionAccount =
+		access?.state.status === 'ready' && view.view === 'access' && view.sessionAccountId
+			? access.state.snapshot.accounts.find(
+					({accountId, role, status}) =>
+						accountId === view.sessionAccountId && role === 'member' && status !== 'deleted',
+				)
+			: undefined
 	const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false)
 	const [name, setName] = useState('')
 	const [password, setPassword] = useState('')
@@ -205,9 +220,11 @@ export default function UsersDialog() {
 	const viewKey =
 		view.view === 'edit'
 			? `edit:${view.userId}:${isManagingSessions}`
-			: view.view === 'owner'
-				? `owner:${view.panel}`
-				: view.view
+			: view.view === 'access'
+				? `access:${sessionAccount?.accountId ?? ''}`
+				: view.view === 'owner'
+					? `owner:${view.panel}`
+					: view.view
 	useLayoutEffect(() => {
 		scrollerRef.current?.scrollTo({top: 0})
 	}, [viewKey])
@@ -776,6 +793,27 @@ export default function UsersDialog() {
 		</>
 	)
 
+	const accessContent =
+		view.view === 'access' && access ? (
+			sessionAccount ? (
+				<ManagedSessionsPanel
+					key={sessionAccount.accountId}
+					userId={sessionAccount.accountId}
+					accountName={sessionAccount.name}
+					showRevocationNotice
+					onBack={() => setLocalView({view: 'access'})}
+				/>
+			) : (
+				<div className='flex flex-col gap-4'>
+					<BackButton onClick={returnToList}>{t('users')}</BackButton>
+					<UsersAccessPanel
+						{...access}
+						onManageSessions={(sessionAccountId) => setLocalView({view: 'access', sessionAccountId})}
+					/>
+				</div>
+			)
+		) : undefined
+
 	// Account loading is independent from member-share loading so the owner can
 	// still manage their own account if app or folder sharing is unavailable.
 	const content = loadFailed ? (
@@ -920,6 +958,7 @@ export default function UsersDialog() {
 							</div>
 						)}
 					</section>
+					{access && <Button onClick={() => setLocalView({view: 'access'})}>{t('users.access.title')}</Button>}
 				</div>
 			)}
 
@@ -1195,6 +1234,12 @@ export default function UsersDialog() {
 								? t('users.owner')
 								: t('account')
 						: t('users.description')
+	const title = accessContent ? t(sessionAccount ? 'active-logins.title' : 'users.access.title') : dialogTitle
+	const description = accessContent
+		? sessionAccount
+			? t('active-logins.managed-description', {name: sessionAccount.name})
+			: t('users.description')
+		: dialogDescription
 
 	if (isPhone) {
 		return (
@@ -1202,10 +1247,10 @@ export default function UsersDialog() {
 				<Drawer {...dialogProps}>
 					<DrawerContent fullHeight>
 						<DrawerHeader className={cn(!showListView && 'sr-only')}>
-							<DrawerTitle>{dialogTitle}</DrawerTitle>
-							<DrawerDescription className='sr-only'>{dialogDescription}</DrawerDescription>
+							<DrawerTitle>{title}</DrawerTitle>
+							<DrawerDescription className='sr-only'>{description}</DrawerDescription>
 						</DrawerHeader>
-						<DrawerScroller ref={scrollerRef}>{content}</DrawerScroller>
+						<DrawerScroller ref={scrollerRef}>{accessContent ?? content}</DrawerScroller>
 					</DrawerContent>
 				</Drawer>
 				{folderPicker}
@@ -1219,11 +1264,11 @@ export default function UsersDialog() {
 			<Dialog {...dialogProps}>
 				<DialogScrollableContent viewportRef={scrollerRef}>
 					<DialogHeader className='sr-only'>
-						<DialogTitle>{dialogTitle}</DialogTitle>
-						<DialogDescription>{dialogDescription}</DialogDescription>
+						<DialogTitle>{title}</DialogTitle>
+						<DialogDescription>{description}</DialogDescription>
 					</DialogHeader>
 					<AnimatedHeight>
-						<div className='px-5 py-6'>{content}</div>
+						<div className='px-5 py-6'>{accessContent ?? content}</div>
 					</AnimatedHeight>
 				</DialogScrollableContent>
 			</Dialog>
