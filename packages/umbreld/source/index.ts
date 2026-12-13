@@ -39,6 +39,8 @@ import {
 	waitForSystemTime,
 	reboot,
 } from './modules/system/system.ts'
+import {hasRugixInstallation, readRugixBoot} from './modules/update/rugix.ts'
+import {checkNativeTrialStorage} from './modules/system/native-trial-storage.ts'
 import {cleanupFactoryResetBackups} from './modules/system/factory-reset.ts'
 import {applySshSettings, readWhatSshGoesBy, type SshSettings} from './modules/system/ssh.ts'
 
@@ -263,11 +265,34 @@ export default class Umbreld {
 		this.logger.log(`logLevel:      ${this.logLevel}`)
 		this.logger.log()
 
-		// If we've successfully booted then commit to the current OS partition
-		await commitOsPartition(this)
+		const boot = await readRugixBoot().catch((error) => {
+			this.logger.error('Unable to read Rugix boot state', error)
+		})
+		const bootFlow = boot?.bootFlow
+		const nativeBoot = boot?.bootFlow === 'grub'
+		const legacyBoot = bootFlow === 'mender-grub' || bootFlow === 'rpi-tryboot'
+		const knownGroups =
+			(boot?.activeGroup === 'a' || boot?.activeGroup === 'b') &&
+			(boot.defaultGroup === 'a' || boot.defaultGroup === 'b')
+		const nativeTrial = nativeBoot && knownGroups && boot.activeGroup !== boot.defaultGroup
+
+		// A failed status query on installed Rugix cannot admit ordinary startup writers.
+		const needsStorageCheck = nativeTrial || (nativeBoot ? !knownGroups : !legacyBoot && (await hasRugixInstallation()))
+		const storage = needsStorageCheck ? await checkNativeTrialStorage(this) : undefined
 
 		// Give Rugix's RAM-backed state more room if the data mount failed at boot (non-blocking)
 		enlargeRunInRecoveryMode(this)
+		if (storage === 'data-recovery') {
+			// Start the existing recovery UI and its on-demand diagnostics. Do not
+			// run normal startup writers against Rugix's RAM-backed user state.
+			await this.auth.start()
+			await this.lanIngress.start()
+			await this.server.start()
+			return
+		}
+
+		// These boot flows have their own legacy commit and migration sequence.
+		if (legacyBoot) await commitOsPartition(this)
 
 		// Set ondemand cpu governor for Raspberry Pi (non-blocking)
 		setupPiCpuGovernor(this)
@@ -282,7 +307,7 @@ export default class Umbreld {
 		// Run migration module before anything else
 		// TODO: think through if we want to allow the server module to run before migration.
 		// It might be useful if we add more complicated migrations so we can signal progress.
-		const migrationResult = await this.migration.start()
+		const migrationResult = await this.migration.start(bootFlow)
 		// If the migration module requests a reboot, halt umbreld startup and reboot the system immediately
 		if (migrationResult.reboot) {
 			this.logger.log('Rebooting to complete migrations...')
@@ -372,11 +397,11 @@ export default class Umbreld {
 		this.files.fileIndex.setModelsOnGpu((await this.store.get('settings.searchIndexingOnGpu')) !== false)
 
 		// Initialise modules
-		await Promise.all([
+		const [appEnvironmentReady] = await Promise.all([
+			this.apps.start(),
 			this.user.start(),
 			this.files.start(),
 			this.hardware.start(),
-			this.apps.start(),
 			this.appStore.start(),
 			this.dbus.start(),
 			this.server.start(),
@@ -392,6 +417,23 @@ export default class Umbreld {
 		// the rest of startup doesn't wait for Photos.
 		this.photos.start().catch((error) => this.logger.error('Failed to start Photos', error))
 		await this.search.start()
+
+		if (nativeTrial && storage === 'persistent' && !migrationResult.failed && appEnvironmentReady) {
+			try {
+				// Recheck storage and the current trial after required startup has completed.
+				const current = await readRugixBoot()
+				if (
+					current?.bootFlow === 'grub' &&
+					current.activeGroup === boot.activeGroup &&
+					current.defaultGroup === boot.defaultGroup &&
+					(await checkNativeTrialStorage(this)) === 'persistent'
+				) {
+					await commitOsPartition(this)
+				}
+			} catch (error) {
+				this.logger.error('Unable to qualify the native OS trial for commit', error)
+			}
+		}
 
 		// Apps bind their declared host ports first. Machines then reconcile
 		// autostart domains and can report a precise port conflict for restored

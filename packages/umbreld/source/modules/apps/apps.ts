@@ -104,7 +104,7 @@ export default class Apps {
 			let environmentStarted!: () => void
 			this.#environmentStarted = new Promise((resolve) => (environmentStarted = resolve))
 			try {
-				await this.#start(environmentStarted)
+				return await this.#start(environmentStarted)
 			} finally {
 				environmentStarted()
 				// Let startup and initial user activity finish before low-priority cleanup.
@@ -120,7 +120,7 @@ export default class Apps {
 		// so leave apps stopped until the data mount is fixed.
 		if (await this.#umbreld.hardware.raid.checkRaidMountFailure().catch(() => false)) {
 			this.logger.log('Data mount failed at boot, skipping app startup')
-			return
+			return false
 		}
 
 		this.imageCleanup.enabled = true
@@ -243,6 +243,7 @@ export default class Apps {
 		}
 
 		// Start app environment
+		let environmentReady = false
 		try {
 			try {
 				await appEnvironment(this.#umbreld, 'up')
@@ -260,6 +261,7 @@ export default class Apps {
 				},
 				retries: 7, // This will do exponential backoff for 1s, 2s, 4s, 8s, 16s, 32s, 64s (~2 minutes total)
 			})
+			environmentReady = true
 		} catch (error) {
 			// Log the error but continue to try to bring apps up to make it a less bad failure
 			this.logger.error(`Failed to start app environment`, error)
@@ -314,6 +316,7 @@ export default class Apps {
 		await this.#umbreld.lanIngress
 			.refresh()
 			.catch((error) => this.logger.error('Failed to refresh LAN ingress after starting apps', error))
+		return environmentReady
 	}
 
 	private async reinstallMissingAppsAfterRestore(appIds: string[]) {

@@ -43,7 +43,7 @@ class Migration {
 		// If it fails consistently then we'll give up to prevent a boot loop.
 		const menderToRugixMigrationAttempt = (await this.umbreld.store.get('migration.menderToRugixAttempt')) || 0
 		if (menderToRugixMigrationAttempt >= 3) {
-			this.logger.error('Mender to Rugix state migration has been attempted 5 times, giving up to prevent a boot loop!')
+			this.logger.error('Mender to Rugix state migration has been attempted 3 times, giving up to prevent a boot loop!')
 			return {reboot: false}
 		}
 
@@ -55,8 +55,7 @@ class Migration {
 			'OS overlay path is a symbolic link, committing and rebooting to complete Mender to Rugix state migration...',
 		)
 		// This should've already happened in umbreld.start() but we'll just explicitly do it again here to be sure.
-		await commitOsPartition(this.umbreld)
-		return {reboot: true}
+		return {reboot: await commitOsPartition(this.umbreld)}
 	}
 
 	// One off migration for legacy custom Linux install users
@@ -201,25 +200,28 @@ class Migration {
 		}
 	}
 
-	async start() {
+	async start(bootFlow?: string) {
 		this.logger.log('Checking if any migrations are needed...')
 
 		// Ensure data directory exists
 		await fse.ensureDir(this.umbreld.dataDirectory)
 
-		// Check for Mender to Rugix state migration and complete it if needed
-		try {
-			const {reboot} = await this.finalizeMenderToRugixStateMigration()
-			// We don't want to continue with any other migrations
-			if (reboot) return {reboot: true}
-		} catch (error) {
-			this.logger.error(`Failed to finalize Mender to Rugix state migration`, error)
+		// A symlink alone does not identify a Mender transition.
+		if (bootFlow === 'mender-grub') {
+			try {
+				const {reboot} = await this.finalizeMenderToRugixStateMigration()
+				if (reboot) return {reboot: true, failed: false}
+			} catch (error) {
+				this.logger.error('Failed to finalize Mender to Rugix state migration', error)
+			}
 		}
 
+		let failed = false
 		// Check for a data directory to import
 		try {
 			await this.activateImportedDataDirectory()
 		} catch (error) {
+			failed = true
 			this.logger.error(`Failed to activate imported Umbrel data`, error)
 		}
 
@@ -227,6 +229,7 @@ class Migration {
 		try {
 			await this.migrateLegacyData()
 		} catch (error) {
+			failed = true
 			this.logger.error(`Failed to migrate legacy data`, error)
 		}
 
@@ -234,6 +237,7 @@ class Migration {
 		try {
 			await this.migrateLegacyLinuxData()
 		} catch (error) {
+			failed = true
 			this.logger.error(`Failed to migrate legacy Linux data`, error)
 		}
 
@@ -241,6 +245,7 @@ class Migration {
 		try {
 			await this.migrateBackThatMacUpPort()
 		} catch (error) {
+			failed = true
 			this.logger.error(`Failed to migrate Back That Mac Up app`, error)
 		}
 
@@ -248,6 +253,7 @@ class Migration {
 		try {
 			await this.migrateDownloadsDirectory()
 		} catch (error) {
+			failed = true
 			this.logger.error(`Failed to migrate Downloads directory`, error)
 		}
 
@@ -255,6 +261,7 @@ class Migration {
 		try {
 			await this.removeAppFolderMemberShares()
 		} catch (error) {
+			failed = true
 			this.logger.error(`Failed to stop sharing app folders with members`, error)
 		}
 
@@ -281,7 +288,7 @@ class Migration {
 		}
 
 		this.logger.log('Migrations complete')
-		return {reboot: false}
+		return {reboot: false, failed}
 	}
 }
 
