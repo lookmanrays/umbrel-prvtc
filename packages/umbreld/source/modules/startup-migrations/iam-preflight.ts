@@ -8,8 +8,10 @@ import semver from 'semver'
 import {z} from 'zod'
 
 import {BACKUP_RESTORE_FIRST_START_FLAG} from '../../constants.ts'
+import type Umbreld from '../../index.ts'
 import {CLOUD_PROVIDER_IDS, CLOUD_SYNC_MODE_IDS, CLOUD_WEBDAV_FLAVOR_IDS, UUID_PATTERN} from '../files/cloud-types.ts'
 import {cloudDestinationDetails} from '../files/cloud.ts'
+import type Samba from '../files/samba.ts'
 import {readAccounts} from '../user/account-identity.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {holdDirectory} from '../utilities/held-directory.ts'
@@ -151,6 +153,7 @@ type Conflict = {
 		| 'stale-store'
 		| 'invalid-account-state'
 		| 'existing-oidc-link'
+		| 'existing-account-grants'
 		| 'duplicate-resource'
 		| 'unknown-account'
 		| 'invalid-file-grant'
@@ -193,14 +196,14 @@ function checkEvidence(facts: IamPreflightEvidence): Conflict[] {
 	return conflicts
 }
 
-// Compare authenticated inventory/checkpoint evidence supplied by the maintenance caller.
-// This function neither establishes the writer hold nor authorizes cutover.
+// The maintenance caller supplies authenticated observations under an effective
+// writer hold, including the native Files policy for the held checkpoint.
 export async function planIamMigration({
-	dataDirectory,
+	umbreld,
 	expected,
 	observe,
 }: {
-	dataDirectory: string
+	umbreld: Pick<Umbreld, 'dataDirectory' | 'files'>
 	expected: IamPreflightEvidence
 	observe: () => Promise<unknown>
 }) {
@@ -216,25 +219,20 @@ export async function planIamMigration({
 	const evidenceText = JSON.stringify(before)
 	if (JSON.stringify(plannedEvidence) !== evidenceText) return hold({code: 'unexpected-evidence'})
 
-	const first = await readStore(dataDirectory, before.mounts.find(({role}) => role === 'daemon')!)
+	const daemonMount = before.mounts.find(({role}) => role === 'daemon')!
+	const first = await readStore(umbreld.dataDirectory, daemonMount)
 	if ('code' in first) return hold(first)
 	if (first.sha256 !== before.checkpoint.storeSha256) return hold({code: 'stale-store'})
 
-	const after = parseEvidence(
-		await Promise.resolve()
-			.then(observe)
-			.catch(() => undefined),
-	)
-	if (!after || evidenceText !== JSON.stringify(after)) return hold({code: 'unexpected-evidence'})
-	const last = await readStore(dataDirectory, before.mounts.find(({role}) => role === 'daemon')!)
-	if ('code' in last) return hold(last)
-	if (first.identity !== last.identity || first.sha256 !== last.sha256) return hold({code: 'store-changed'})
-
 	let raw: unknown
 	try {
-		raw = yaml.load(new TextDecoder('utf-8', {fatal: true}).decode(last.bytes))
+		raw = yaml.load(new TextDecoder('utf-8', {fatal: true}).decode(first.bytes))
 	} catch {
 		return hold({code: 'invalid-store'})
+	}
+	// This key is owned by the R2 native grant writer, independently of OIDC links.
+	if (raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'accountGrants')) {
+		return hold({code: 'existing-account-grants'})
 	}
 	const state = resourceState.safeParse(raw)
 	if (!state.success) return hold({code: 'invalid-store'})
@@ -247,8 +245,19 @@ export async function planIamMigration({
 		return hold({code: 'existing-oidc-link'})
 	}
 
-	const {conflicts, inventory, diff} = inventoryAndDiff(state.data, accounts.byId)
+	const {conflicts, inventory, diff} = await inventoryAndDiff(state.data, accounts.byId, umbreld.files.samba)
 	if (conflicts.length > 0) return hold(...conflicts)
+
+	const after = parseEvidence(
+		await Promise.resolve()
+			.then(observe)
+			.catch(() => undefined),
+	)
+	if (!after || evidenceText !== JSON.stringify(after)) return hold({code: 'unexpected-evidence'})
+	const last = await readStore(umbreld.dataDirectory, daemonMount)
+	if ('code' in last) return hold(last)
+	if (first.identity !== last.identity || first.sha256 !== last.sha256) return hold({code: 'store-changed'})
+
 	const binding = sha256(JSON.stringify({version: 1, evidence: before, storeIdentity: last.identity}))
 	return {
 		status: 'planned' as const,
@@ -339,9 +348,10 @@ async function readStore(
 	}
 }
 
-function inventoryAndDiff(
+async function inventoryAndDiff(
 	state: z.infer<typeof resourceState>,
 	accounts: NonNullable<ReturnType<typeof readAccounts>>['byId'],
+	samba: Samba,
 ) {
 	const conflicts: Conflict[] = []
 	const blocked = new Set(state.members.filter(({deleted}) => deleted).map(({id}) => id))
@@ -392,17 +402,24 @@ function inventoryAndDiff(
 		.map(({id}) => id)
 		.sort()
 	const smbEnabled = new Set(smbEnabledMemberIds)
-	const smbExports = [...state.files.shares]
-		.map(({name, path: resource, userId}) => {
-			const id = userId ?? OWNER_USER_ID
-			const active = keepReference('smb', resource, id)
-			const invalid = resource.includes('%') || /[\r\n\0]/.test(name)
-			if (active && (invalid || (id !== OWNER_USER_ID && (!smbEnabled.has(id) || !under(resource, `/Users/${id}`))))) {
-				conflicts.push({code: 'invalid-smb-export', resource})
-			}
-			return {path: resource, userId: id, legacyOwner: userId === undefined, denied: !active}
-		})
-		.sort((a, b) => compare(a.userId, b.userId) || compare(a.path, b.path))
+	const smbExports = []
+	for (const {name, path: resource, userId} of state.files.shares) {
+		const id = userId ?? OWNER_USER_ID
+		const active = keepReference('smb', resource, id)
+		if (active) {
+			const credentialsEnabled = id === OWNER_USER_ID || smbEnabled.has(id)
+			const valid =
+				credentialsEnabled &&
+				!/[\r\n\0]/.test(name) &&
+				(await samba.validateExportPath(resource, id).then(
+					() => true,
+					() => false,
+				))
+			if (!valid) conflicts.push({code: 'invalid-smb-export', resource})
+		}
+		smbExports.push({path: resource, userId: id, legacyOwner: userId === undefined, denied: !active})
+	}
+	smbExports.sort((a, b) => compare(a.userId, b.userId) || compare(a.path, b.path))
 
 	const cloud = state.files.cloud
 	const cloudAccounts = [...(cloud?.accounts ?? [])]

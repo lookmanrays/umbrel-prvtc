@@ -626,21 +626,28 @@ export default class Samba {
 		)
 	}
 
-	async addShare(virtualPath: string, userId: string = OWNER_USER_ID) {
-		await this.#assertAccess(userId)
+	// Shared by export creation and migration preflight. Account eligibility
+	// belongs to their respective live or checkpoint account state.
+	async validateExportPath(virtualPath: string, userId: string) {
 		virtualPath = this.#umbreld.files.normalizeVirtualPath(virtualPath)
 		// Samba expands `%u`, `%H`, and other substitutions on the right-hand
 		// side of `path =`. A literal percent in an exported path could therefore
 		// redirect a share outside the directory that was authorized here.
 		if (/[\r\n\0%]/.test(virtualPath)) throw new Error('[operation-not-allowed]')
-		const allowedOperations = await this.#umbreld.files.getAllowedOperations(virtualPath, userId)
-		if (!allowedOperations.includes('share')) throw new Error('[operation-not-allowed]')
 		// This explicit ownership check is defense in depth against future changes
 		// to advisory Files operations or owner-granted path permissions.
 		if (userId !== OWNER_USER_ID && this.#umbreld.files.ownerOfPath(virtualPath) !== userId) {
 			throw new Error('[operation-not-allowed]')
 		}
+		const allowedOperations = await this.#umbreld.files.getAllowedOperations(virtualPath, userId)
+		if (!allowedOperations.includes('share')) throw new Error('[operation-not-allowed]')
 		await this.#umbreld.files.virtualToSystemPath(virtualPath, userId)
+		return virtualPath
+	}
+
+	async addShare(virtualPath: string, userId: string = OWNER_USER_ID) {
+		await this.#assertAccess(userId)
+		virtualPath = await this.validateExportPath(virtualPath, userId)
 
 		this.logger.log(`Adding share for ${virtualPath} owned by ${userId}`)
 		await this.#umbreld.store.getWriteLock(async ({get, set}) => {

@@ -7,6 +7,7 @@ import yaml from 'js-yaml'
 import {afterEach, beforeEach, describe, expect, test} from 'vitest'
 
 import {BACKUP_RESTORE_FIRST_START_FLAG} from '../../constants.ts'
+import Umbreld from '../../index.ts'
 import {planIamMigration, type IamPreflightEvidence} from './iam-preflight.ts'
 
 const rawFixture = {
@@ -78,9 +79,12 @@ const supportedScratch = linuxRoot && (scratchType === 0xef53n || scratchType ==
 describe.runIf(supportedScratch)('native IAM migration preflight', () => {
 	let directory: string
 	let store: string
+	let umbreld: Umbreld
 
 	beforeEach(async () => {
 		directory = await mkdtemp(path.join(os.tmpdir(), 'iam-preflight-'))
+		umbreld = new Umbreld({dataDirectory: directory, logLevel: 'silent'})
+		await mkdir(umbreld.files.virtualToSystemPathUnsafe('/Home/Shared'), {recursive: true})
 		store = path.join(directory, 'umbrel.yaml')
 		await writeFile(store, yaml.dump(rawFixture), {mode: 0o600})
 	})
@@ -90,16 +94,16 @@ describe.runIf(supportedScratch)('native IAM migration preflight', () => {
 
 	async function plan() {
 		const expected = await fixtureEvidence(directory)
-		return planIamMigration({dataDirectory: directory, expected, observe: async () => expected})
+		return planIamMigration({umbreld, expected, observe: async () => expected})
 	}
 
 	test('returns a deterministic dry run and keeps tombstones denied without changing the state', async () => {
 		const expected = await fixtureEvidence(directory)
 		await utimes(store, new Date(0), new Date(0))
 		const original = await stat(store, {bigint: true})
-		const first = await planIamMigration({dataDirectory: directory, expected, observe: async () => expected})
+		const first = await planIamMigration({umbreld, expected, observe: async () => expected})
 		const second = await planIamMigration({
-			dataDirectory: directory,
+			umbreld,
 			expected,
 			observe: async () => ({...expected, mounts: [...expected.mounts].reverse()}),
 		})
@@ -125,7 +129,7 @@ describe.runIf(supportedScratch)('native IAM migration preflight', () => {
 		expect(await stat(store, {bigint: true})).toEqual(original)
 		const replacementCheckpoint = await fixtureEvidence(directory, 'b'.repeat(64))
 		const rebound = await planIamMigration({
-			dataDirectory: directory,
+			umbreld,
 			expected: replacementCheckpoint,
 			observe: async () => replacementCheckpoint,
 		})
@@ -134,14 +138,14 @@ describe.runIf(supportedScratch)('native IAM migration preflight', () => {
 		const replacement = path.join(directory, 'replacement.yaml')
 		await writeFile(replacement, await readFile(store), {mode: 0o600})
 		await rename(replacement, store)
-		const rewritten = await planIamMigration({dataDirectory: directory, expected, observe: async () => expected})
+		const rewritten = await planIamMigration({umbreld, expected, observe: async () => expected})
 		expect(rewritten.status).toBe('planned')
 		expect(rewritten).not.toEqual(first)
 	})
 
 	test('holds for missing, stale or incompatible evidence and guarded state changes', async () => {
 		const expected = await fixtureEvidence(directory)
-		const run = (observe: () => Promise<unknown>) => planIamMigration({dataDirectory: directory, expected, observe})
+		const run = (observe: () => Promise<unknown>) => planIamMigration({umbreld, expected, observe})
 		expect(await run(async () => undefined)).toMatchObject({status: 'hold', conflicts: [{code: 'invalid-evidence'}]})
 		expect(await run(async () => ({...expected, writersHeld: false}))).toMatchObject({
 			status: 'hold',
@@ -209,9 +213,95 @@ describe.runIf(supportedScratch)('native IAM migration preflight', () => {
 		expect(await plan()).toEqual({status: 'hold', conflicts: [{code: 'existing-oidc-link'}]})
 	})
 
+	test('applies native Samba path rules and keeps known tombstone exports denied', async () => {
+		const {files, apps} = umbreld
+		const memberHome = '/Users/Cedar/Documents'
+		const memberTrash = '/Users/Cedar/Trash/Archive'
+		const appData = '/External/Drive/AppData'
+		const privateFile = '/Home/note.txt'
+		for (const resource of [memberHome, memberTrash, '/Trash', '/Apps', appData, '/Users/Maple/Documents']) {
+			await mkdir(files.virtualToSystemPathUnsafe(resource), {recursive: true})
+		}
+		await writeFile(files.virtualToSystemPathUnsafe(privateFile), 'fixture file')
+		apps.setDataRootLocation('fixture-app', {path: appData, filesystemUuid: 'fixture-disk'})
+		const valid = [
+			...rawFixture.files.shares,
+			{name: 'Cedar Documents', path: memberHome, userId: 'Cedar'},
+			{name: 'Rowan Documents', path: '/Users/Rowan/Documents', userId: 'Rowan'},
+		]
+
+		await writeFile(
+			store,
+			yaml.dump({
+				...rawFixture,
+				migration: {menderToRugixAttempt: 1},
+				files: {
+					...rawFixture.files,
+					preferences: {view: 'icons', sortBy: 'name', sortOrder: 'ascending'},
+					shares: valid,
+				},
+			}),
+		)
+		expect(await plan()).toMatchObject({
+			status: 'planned',
+			inventory: {
+				smbExports: [
+					{path: '/Home/Shared', userId: '0', legacyOwner: true, denied: false},
+					{path: memberHome, userId: 'Cedar', legacyOwner: false, denied: false},
+					{path: '/Users/Rowan/Documents', userId: 'Rowan', legacyOwner: false, denied: true},
+				],
+			},
+		})
+
+		const invalid = [
+			{path: memberTrash, userId: 'Cedar'},
+			{path: '/Users/Maple/Documents', userId: 'Cedar'},
+			{path: '/Trash'},
+			{path: '/Apps'},
+			{path: appData},
+			{path: privateFile},
+			{path: '/Home/Missing'},
+		].sort((a, b) => (a.path < b.path ? -1 : 1))
+		await writeFile(
+			store,
+			yaml.dump({
+				...rawFixture,
+				files: {
+					...rawFixture.files,
+					shares: [...valid, ...invalid.map((exported, index) => ({...exported, name: `Export ${index}`}))],
+				},
+			}),
+		)
+		expect(await plan()).toEqual({
+			status: 'hold',
+			conflicts: invalid.map(({path}) => ({code: 'invalid-smb-export', resource: path})),
+		})
+	})
+
+	test.each([
+		{
+			version: 1,
+			groups: [],
+			grants: [
+				{
+					kind: 'shared-path',
+					path: '/Home/Shared',
+					target: {kind: 'account', accountId: 'Cedar'},
+					access: 'read',
+					grantedBy: '0',
+				},
+			],
+		},
+		{version: 1, groups: [], grants: []},
+		null,
+	])('holds for the R2 grant boundary without any linked identities (%#)', async (accountGrants) => {
+		await writeFile(store, yaml.dump({...rawFixture, accountGrants}))
+		expect(await plan()).toEqual({status: 'hold', conflicts: [{code: 'existing-account-grants'}]})
+	})
+
 	test('refuses symlink state and the native first-restore marker', async () => {
 		const expected = await fixtureEvidence(directory)
-		const run = () => planIamMigration({dataDirectory: directory, expected, observe: async () => expected})
+		const run = () => planIamMigration({umbreld, expected, observe: async () => expected})
 		const marker = path.join(directory, BACKUP_RESTORE_FIRST_START_FLAG)
 		await writeFile(marker, '')
 		expect(await run()).toEqual({status: 'hold', conflicts: [{code: 'restore-pending'}]})
@@ -234,10 +324,11 @@ test.runIf(supportedScratch && Boolean(process.env.R2_IAM_R1_FIXTURE))(
 	'plans a writable copy of the sealed R1 fixture without changing it',
 	async () => {
 		const directory = process.env.R2_IAM_R1_FIXTURE!
+		const umbreld = new Umbreld({dataDirectory: directory, logLevel: 'silent'})
 		const expected = await fixtureEvidence(directory)
 		const filename = path.join(directory, 'umbrel.yaml')
 		const original = await stat(filename, {bigint: true})
-		const result = await planIamMigration({dataDirectory: directory, expected, observe: async () => expected})
+		const result = await planIamMigration({umbreld, expected, observe: async () => expected})
 		expect(result).toMatchObject({
 			status: 'planned',
 			inventory: {
