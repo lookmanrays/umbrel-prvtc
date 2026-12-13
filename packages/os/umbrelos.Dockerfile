@@ -148,6 +148,26 @@ RUN /build-steps/initialize.sh "${APT_SNAPSHOT_DATE}" && \
 RUN skopeo copy --override-arch "${TARGETARCH}" docker://ghcr.io/getumbrel/tor@sha256:7663d18fe37b3edd97c859aa36bb5eeaa328d86c57729db0433dff430e8abd8d docker-archive:/images/tor
 
 
+# Take the unchanged native Rauthy 0.38.3 ELF from the pinned official image.
+# Verify the selected binary on the builder without running cross-architecture code.
+FROM ghcr.io/sebadob/rauthy@sha256:f49977b946078400e6e112cfea020d4d242b8fa6f99661dd7e9eef63cf36f69d AS rauthy-upstream
+FROM --platform=$BUILDPLATFORM debian:${DEBIAN_VERSION}-${DEBIAN_IMAGE_SNAPSHOT_DATE}@${DEBIAN_IMAGE_DIGEST} AS rauthy-verify
+ARG TARGETARCH
+ARG SOURCE_DATE_EPOCH
+COPY --from=rauthy-upstream /app/rauthy /tmp/rauthy
+RUN --network=none set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) sha=d8c2bbae17c77c19bbd2ffaffb2fecef3456595645d74e55023ac5c9cb098c4c ;; \
+        arm64) sha=4f285388bac8d5f3155f056c88c4194685d084d5650a12ed9d8d2c431707e81f ;; \
+        *) exit 1 ;; \
+    esac; \
+    printf '%s  /tmp/rauthy\n' "$sha" | sha256sum --check; \
+    install -Dm0755 /tmp/rauthy /package/usr/lib/umbrel-rauthy/rauthy; \
+    touch -d "@${SOURCE_DATE_EPOCH}" /package/usr/lib/umbrel-rauthy/rauthy
+FROM scratch AS rauthy-package
+COPY --from=rauthy-verify /package/ /
+
+
 #########################################################################
 # zfs-dkms build stage
 #########################################################################
@@ -970,6 +990,7 @@ WORKDIR /
 
 # Copy in filesystem overlay
 COPY --from=source /source/overlay /
+COPY --from=rauthy-package /usr/lib/umbrel-rauthy/rauthy /usr/lib/umbrel-rauthy/rauthy
 
 # The common overlay is shared with arm64 builds, so add the NVIDIA runtime
 # after copying it and only when the runtime binary exists on amd64. The
