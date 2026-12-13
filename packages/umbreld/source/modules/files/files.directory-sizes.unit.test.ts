@@ -120,13 +120,13 @@ test('does not disclose unshared directory sizes through member share ancestors'
 			return size === undefined ? [] : [{virtualPath, size}]
 		}),
 	)
-	const shareGrantFor = vi.fn(async (virtualPath: string) =>
-		virtualPath === '/Home/Direct' ? {path: virtualPath, sharedWith: ['alice']} : undefined,
+	const authorize = vi.fn(async (virtualPath: string) =>
+		virtualPath === '/Home/Direct' ? {access: 'write', root: virtualPath} : {access: 'deny'},
 	)
 	Object.assign(files, {
 		fileIndex: {directorySizes},
 		memberShares: {
-			shareGrantFor,
+			authorize,
 			visibleChildrenFor: vi.fn(async () => ['Media', 'Direct']),
 		},
 		getAllowedOperations: vi.fn(async () => []),
