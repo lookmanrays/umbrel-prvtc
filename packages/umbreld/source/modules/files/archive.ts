@@ -262,8 +262,11 @@ export default class Archive {
 		//
 		// It is made beside what goes into it, in the directory those are in,
 		// held open.
-		await using entry = await this.#umbreld.files.holdEntry(virtualPaths[0], userId)
-		const {directory} = entry
+		await using directory = await this.#umbreld.files.holdDirectory(
+			nodePath.posix.dirname(virtualPaths[0]),
+			userId,
+			'write',
+		)
 		const baseZipPath = nodePath.join(nodePath.dirname(systemPaths[0]), this.zipName(systemPaths))
 		let zipPath = ''
 		let zipFile: Awaited<ReturnType<typeof open>> | undefined
@@ -330,13 +333,8 @@ export default class Archive {
 			throw new Error('[operation-not-allowed]')
 		}
 
-		// The archive is extracted next to itself, so authorize the containing directory.
-		await this.#umbreld.files.virtualToSystemPath(nodePath.posix.dirname(virtualPath), userId)
-
-		// Calculate target directory, beside the archive in the folder it is in,
-		// which is held open
-		await using archive = await this.#umbreld.files.holdEntry(virtualPath, userId)
-		const folder = archive.directory
+		// The archive is extracted beside itself, through the directory held for writing.
+		await using folder = await this.#umbreld.files.holdDirectory(nodePath.posix.dirname(virtualPath), userId, 'write')
 		const {name} = this.#umbreld.files.splitExtension(systemPath)
 		let targetDirectory = nodePath.join(nodePath.dirname(systemPath), name)
 		targetDirectory = await this.#umbreld.files.getUniqueName(targetDirectory, {directory: folder})

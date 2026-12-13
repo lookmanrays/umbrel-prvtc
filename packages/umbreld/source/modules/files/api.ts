@@ -213,20 +213,19 @@ export function downloadFiles(umbreld: Umbreld) {
 		// Check that at least one path is provided
 		if (requestedPaths.length < 1) return response.status(400).json({error: 'bad request'})
 
-		// Get file data
-		const files = await Promise.all(
-			requestedPaths.map(async (path) => {
-				try {
+		// Reject the whole request if any selected path is missing or inaccessible.
+		let files: string[]
+		try {
+			files = await Promise.all(
+				requestedPaths.map(async (path) => {
 					const systemPath = await umbreld.files.virtualToSystemPath(path, accountId(response))
-					// This means a file doesn't exist (or can't be safely resolved) so we return a 404
 					if (!(await fse.exists(systemPath))) throw new Error('not found')
 					return systemPath
-				} catch (error) {
-					response.status(404).json({error: 'not found'})
-					throw error
-				}
-			}),
-		)
+				}),
+			)
+		} catch {
+			return response.status(404).json({error: 'not found'})
+		}
 
 		// If we only have a single file, serve it directly
 		const file =
@@ -316,7 +315,7 @@ export async function receiveUpload(
 	let systemPath: string
 	try {
 		// Check path is valid
-		requestedSystemPath = await umbreld.files.virtualToSystemPath(virtualPath, accountId(response))
+		requestedSystemPath = await umbreld.files.virtualToSystemPath(virtualPath, accountId(response), 'write')
 		systemPath = requestedSystemPath
 
 		// Handle name conflicts

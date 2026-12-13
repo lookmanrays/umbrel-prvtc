@@ -43,7 +43,7 @@ import Samba from './samba.ts'
 import ExternalStorage from './external-storage.ts'
 import NetworkStorage from './network-storage.ts'
 import Search from './search.ts'
-import MemberShares from './member-shares.ts'
+import MemberShares, {type SharedPathAccess, type SharedPathGrants} from './member-shares.ts'
 import CloudManager, {
 	cloudDestinationDetails,
 	cloudDestinationPath,
@@ -188,7 +188,7 @@ export default class Files {
 	memberShares: MemberShares
 	cloud: CloudManager
 
-	constructor(umbreld: Umbreld) {
+	constructor(umbreld: Umbreld, sharedPathGrants?: SharedPathGrants) {
 		this.#umbreld = umbreld
 		const {name} = this.constructor
 		this.logger = umbreld.logger.createChildLogger(name.toLowerCase())
@@ -230,7 +230,7 @@ export default class Files {
 		this.externalStorage = new ExternalStorage(umbreld)
 		this.networkStorage = new NetworkStorage(umbreld)
 		this.search = new Search(umbreld)
-		this.memberShares = new MemberShares(umbreld)
+		this.memberShares = new MemberShares(umbreld, sharedPathGrants)
 		this.cloud = new CloudManager({
 			umbreld,
 			resolveDestination: (destination, userId, options) =>
@@ -481,7 +481,7 @@ export default class Files {
 	// be authorized before consulting that index. Otherwise a Cloud-specific
 	// response would reveal that another account configured the supplied path.
 	async assertCloudMutablePath(virtualPath: string, userId: string) {
-		await this.virtualToSystemPath(virtualPath, userId)
+		await this.virtualToSystemPath(virtualPath, userId, 'write')
 		if (this.isCloudPathOverlap(virtualPath)) throw new Error('[cloud-read-only]')
 	}
 
@@ -628,7 +628,7 @@ export default class Files {
 	async createDirectory(virtualPath: string, userId: string = OWNER_USER_ID) {
 		virtualPath = normalizePath(virtualPath)
 		if (isMemberTrashRoot(virtualPath)) throw new Error('[operation-not-allowed]')
-		const path = await this.virtualToSystemPath(virtualPath, userId)
+		const path = await this.virtualToSystemPath(virtualPath, userId, 'write')
 		if ((await fse.lstat(path).catch(() => undefined))?.isDirectory()) return {created: false as const}
 		if (this.isCloudPathOverlap(virtualPath)) throw new Error('[cloud-read-only]')
 
@@ -647,7 +647,7 @@ export default class Files {
 			if (code === 'ENOTDIR') throw new Error('[parent-not-directory]')
 			throw new Error(`[mkdir-failed] ${(error as Error)?.message}`)
 		}
-		await using entry = await this.holdEntry(virtualPath, userId).catch(failed)
+		await using entry = await this.holdEntry(virtualPath, userId, {access: 'write'}).catch(failed)
 		try {
 			await fse.mkdir(entry.path)
 		} catch (error) {
@@ -683,9 +683,9 @@ export default class Files {
 			throw new Error('[operation-not-allowed]')
 		}
 
-		const path = await this.virtualToSystemPath(virtualPath, userId)
+		const path = await this.virtualToSystemPath(virtualPath, userId, 'write')
 		try {
-			await using entry = await this.holdEntry(virtualPath, userId)
+			await using entry = await this.holdEntry(virtualPath, userId, {access: 'write'})
 			const stats = await fse.lstat(entry.path)
 			if (
 				!stats.isDirectory() ||
@@ -888,8 +888,8 @@ export default class Files {
 		// Members may traverse the ancestors of paths shared with them, seeing
 		// only the whitelisted entries leading down to their shares
 		if (userId !== OWNER_USER_ID && this.ownerOfPath(virtualPath) !== userId) {
-			const share = await this.memberShares.shareGrantFor(virtualPath, userId)
-			if (!share) {
+			const decision = await this.memberShares.authorize(virtualPath, userId, 'read')
+			if (decision.access === 'deny') {
 				const visibleChildren = await this.memberShares.visibleChildrenFor(virtualPath, userId)
 				if (!visibleChildren) throw new Error(`[forbidden] '${virtualPath}'`)
 				return this.#listSharedAncestor(virtualPath, visibleChildren, userId)
@@ -972,7 +972,9 @@ export default class Files {
 		// share; deeper traversal-only ancestors retain the default zero size.
 		const sharedFiles = (
 			await Promise.all(
-				files.map(async (file) => ((await this.memberShares.shareGrantFor(file.path, userId)) ? file : undefined)),
+				files.map(async (file) =>
+					(await this.memberShares.authorize(file.path, userId, 'read')).access === 'deny' ? undefined : file,
+				),
 			)
 		).filter((file): file is File => file !== undefined)
 		const annotatedSharedFiles = await this.annotateIndexedDirectorySizes(sharedFiles)
@@ -1154,7 +1156,7 @@ export default class Files {
 		// Authorize every caller-supplied path before consulting advisory
 		// operations, which include the global Cloud destination policy.
 		let sourceSystemPath = await this.virtualToSystemPath(sourceVirtualPath, userId)
-		const destinationSystemDirectory = await this.virtualToSystemPath(destinationVirtualDirectory, userId)
+		const destinationSystemDirectory = await this.virtualToSystemPath(destinationVirtualDirectory, userId, 'write')
 
 		// Check if operation is allowed
 		const allowedOperations = await this.getAllowedOperations(destinationVirtualDirectory, userId, {
@@ -1174,7 +1176,7 @@ export default class Files {
 		})
 
 		// Error if the destination directory doesn't exist
-		await using destination = await this.holdDirectory(destinationVirtualDirectory, userId).catch(() => {
+		await using destination = await this.holdDirectory(destinationVirtualDirectory, userId, 'write').catch(() => {
 			throw new Error(`[destination-not-exist]`)
 		})
 
@@ -1288,14 +1290,14 @@ export default class Files {
 		// operations, which include the global Cloud destination policy.
 		let sourceSystemPath: string
 		try {
-			sourceSystemPath = await this.virtualToSystemPath(sourceVirtualPath, userId)
+			sourceSystemPath = await this.virtualToSystemPath(sourceVirtualPath, userId, 'write')
 		} catch (error) {
 			// Preserve the public behavior for traversal outside a Files base:
 			// source paths are protected operations, not addressable locations.
 			if ((error as Error).message.startsWith('[invalid-base]')) throw new Error('[operation-not-allowed]')
 			throw error
 		}
-		const destinationSystemDirectory = await this.virtualToSystemPath(destinationVirtualDirectory, userId)
+		const destinationSystemDirectory = await this.virtualToSystemPath(destinationVirtualDirectory, userId, 'write')
 
 		// If the destination is the current containing folder then the file is already in the correct location
 		// so we don't need to do anything.
@@ -1316,7 +1318,7 @@ export default class Files {
 		}
 
 		// Error if the source doesn't exist
-		await using source = await this.holdEntry(sourceVirtualPath, userId).catch(() => {
+		await using source = await this.holdEntry(sourceVirtualPath, userId, {access: 'write'}).catch(() => {
 			throw new Error('[source-not-exists]')
 		})
 		const sourceStats = await fse.stat(source.path).catch(() => {
@@ -1324,7 +1326,7 @@ export default class Files {
 		})
 
 		// Error if the destination directory doesn't exist
-		await using destination = await this.holdDirectory(destinationVirtualDirectory, userId).catch(() => {
+		await using destination = await this.holdDirectory(destinationVirtualDirectory, userId, 'write').catch(() => {
 			throw new Error('[destination-not-exist]')
 		})
 		const targetDirectoryStats = await fse.stat(destination.path)
@@ -1388,7 +1390,7 @@ export default class Files {
 		sourceVirtualPath = normalizePath(sourceVirtualPath)
 
 		// Authorize before consulting Cloud-aware advisory operations.
-		const sourceSystemPath = await this.virtualToSystemPath(sourceVirtualPath, userId)
+		const sourceSystemPath = await this.virtualToSystemPath(sourceVirtualPath, userId, 'write')
 
 		// Check if operation is allowed.
 		const allowedOperations = await this.getAllowedOperations(sourceVirtualPath, userId)
@@ -1409,7 +1411,7 @@ export default class Files {
 		const targetSystemPath = await this.authorizeDestinationSystemPath(nodePath.join(parentDirectory, newName), userId)
 
 		// Perform the renaming operation by moving the file/directory.
-		await using source = await this.holdEntry(sourceVirtualPath, userId).catch(() => {
+		await using source = await this.holdEntry(sourceVirtualPath, userId, {access: 'write'}).catch(() => {
 			throw new Error('[source-not-exists]')
 		})
 		await move(source.path, source.directory.entry(newName))
@@ -1433,7 +1435,7 @@ export default class Files {
 		virtualPath = normalizePath(virtualPath)
 
 		// Authorize before consulting Cloud-aware advisory operations.
-		const systemPath = await this.virtualToSystemPath(virtualPath, userId)
+		const systemPath = await this.virtualToSystemPath(virtualPath, userId, 'write')
 
 		// Check if operation is allowed
 		const allowedOperations = await this.getAllowedOperations(virtualPath, userId)
@@ -1449,7 +1451,7 @@ export default class Files {
 		let revisionClaim: PublishedRevisionClaim | undefined
 
 		// The entry leaves the directory it is in for the trash, both held open
-		await using source = await this.holdEntry(virtualPath, userId).catch(() => {
+		await using source = await this.holdEntry(virtualPath, userId, {access: 'write'}).catch(() => {
 			throw new Error('[source-not-exists]')
 		})
 		await using trash = await this.holdDirectoryMaking(trashSystemRoot, userId)
@@ -1512,8 +1514,8 @@ export default class Files {
 		return (
 			(await this.#trashClaimQueue.add(async () => {
 				virtualPath = normalizePath(virtualPath)
-				const systemPath = await this.virtualToSystemPath(virtualPath, userId)
-				await using entry = await this.holdEntry(virtualPath, userId).catch(unlessMissing)
+				const systemPath = await this.virtualToSystemPath(virtualPath, userId, 'write')
+				await using entry = await this.holdEntry(virtualPath, userId, {access: 'write'}).catch(unlessMissing)
 				if (!entry) return false
 				const recovered = await this.#recoverTrashClaim(entry.directory, systemPath, userId)
 				if (!recovered) return false
@@ -1758,13 +1760,13 @@ export default class Files {
 		trashVirtualPath = normalizePath(trashVirtualPath)
 
 		// Authorize before consulting Cloud-aware advisory operations.
-		const trashSystemPath = await this.virtualToSystemPath(trashVirtualPath, userId)
+		const trashSystemPath = await this.virtualToSystemPath(trashVirtualPath, userId, 'write')
 
 		// Check if operation is allowed
 		const allowedOperations = await this.getAllowedOperations(trashVirtualPath, userId)
 		if (!allowedOperations.includes('restore')) throw new Error('[operation-not-allowed]')
 
-		await using source = await this.holdEntry(trashVirtualPath, userId).catch(() => {
+		await using source = await this.holdEntry(trashVirtualPath, userId, {access: 'write'}).catch(() => {
 			throw new Error('[source-not-exists]')
 		})
 		if (!(await pathEntryExists(source.path))) throw new Error('[source-not-exists]')
@@ -1780,7 +1782,7 @@ export default class Files {
 		let targetSystemPath: string
 		try {
 			const trashMeta = (await fse.readJson(trashMetaSystemPath)) as Trashmeta
-			targetSystemPath = await this.virtualToSystemPath(trashMeta.path, userId)
+			targetSystemPath = await this.virtualToSystemPath(trashMeta.path, userId, 'write')
 			// Calculate full path if we're recovering a child file or directory
 			if (isChild) targetSystemPath = nodePath.join(targetSystemPath, pathSegments.slice(trashRootDepth + 1).join('/'))
 		} catch (error) {
@@ -1845,7 +1847,7 @@ export default class Files {
 		const trashDirectory = await this.virtualToSystemPath(trashRoot, userId)
 
 		// Stream the trash directory contents
-		await using trash = await this.holdDirectory(trashRoot, userId)
+		await using trash = await this.holdDirectory(trashRoot, userId, 'write')
 		await trash.empty().catch((error) => {
 			this.logger.error(`Failed to empty the trash`, error)
 			success = false
@@ -1887,7 +1889,7 @@ export default class Files {
 			: undefined
 		// Shared-destination resolution consults the global Cloud index, so all
 		// request paths must pass authorization before it runs.
-		await Promise.all(paths.map((path) => this.virtualToSystemPath(path, userId)))
+		await Promise.all(paths.map((path) => this.virtualToSystemPath(path, userId, 'write')))
 		const cloudCandidates = await this.cloud.resolveSharedDestinationDeletesAsOwner(userId, paths)
 		const deletions = new Map<string, Promise<boolean>>()
 		for (const path of paths) {
@@ -1918,7 +1920,7 @@ export default class Files {
 		}
 
 		// Get the system path
-		const systemPath = await this.virtualToSystemPath(virtualPath, userId)
+		const systemPath = await this.virtualToSystemPath(virtualPath, userId, 'write')
 
 		// If deleting from /External, remove any shares for this path or its children
 		// (External paths aren't covered by the file watcher, so we handle it here)
@@ -1934,7 +1936,7 @@ export default class Files {
 		// directory is gone, so is the entry.
 		let revisionClaim: PublishedRevisionClaim | undefined
 		let deletionSystemPath = systemPath
-		await using entry = await this.holdEntry(virtualPath, userId).catch(unlessMissing)
+		await using entry = await this.holdEntry(virtualPath, userId, {access: 'write'}).catch(unlessMissing)
 		const directory = entry?.directory
 		try {
 			if (expectedRevision) {
@@ -2131,11 +2133,13 @@ export default class Files {
 
 		// Paths a member doesn't own are governed by the owner's share grants
 		if (userId !== OWNER_USER_ID && this.ownerOfPath(virtualPath) !== userId) {
-			const share = await this.memberShares.shareGrantFor(virtualPath, userId)
+			const decision = await this.memberShares.authorize(virtualPath, userId, 'read')
 
-			// No grant covering this path: nothing is allowed. (Ancestors of shared
-			// paths are traversable via list() but their entries expose no operations.)
-			if (!share) return []
+			// Ancestors without a covering grant can be listed for navigation only.
+			if (decision.access === 'deny') return []
+			if ((await this.memberShares.authorize(virtualPath, userId, 'write')).access === 'deny') {
+				return [...operations].filter((operation) => operation === 'copy' || operation === 'favorite')
+			}
 
 			// The same rules as the owner apply (protected and read-only paths
 			// stay protected), minus SMB sharing and trashing, which would strand the
@@ -2239,7 +2243,7 @@ export default class Files {
 		}: {replace?: boolean; rewindRestoreToken?: symbol; rewindRestoreTarget?: string} = {},
 	) {
 		const virtualPath = this.systemToVirtualPath(systemPath)
-		const authorizedSystemPath = await this.virtualToSystemPath(virtualPath, userId)
+		const authorizedSystemPath = await this.virtualToSystemPath(virtualPath, userId, 'write')
 		// Computed destinations must round-trip to the same physical path. In
 		// particular, members reserve /Users/<slug>/Trash for their separate
 		// physical trash root, so a home child named Trash is not addressable.
@@ -2393,8 +2397,8 @@ export default class Files {
 	// The path it returns is still only a name. Whoever can write to a folder
 	// on the way can make it lead elsewhere before it is used, so a request
 	// reads and writes through holdDirectory() and holdEntry() instead.
-	async virtualToSystemPath(virtualPath: string, userId: string) {
-		const reach = await this.#authorize(virtualPath, userId)
+	async virtualToSystemPath(virtualPath: string, userId: string, access: SharedPathAccess = 'read') {
+		const reach = await this.#authorize(virtualPath, userId, access)
 		// A base directory that is not there has nothing in it to lead anywhere
 		await using root = await this.#holdRoot(reach).catch((error) => {
 			if (reach.root !== reach.base || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -2442,7 +2446,7 @@ export default class Files {
 	// system path and `root`, the top of what the user may reach there: their
 	// own base directory, or the folder the owner shared with them. `base` is
 	// the base directory that root is in, the owner's where it is a share.
-	async #authorize(virtualPath: string, userId: string) {
+	async #authorize(virtualPath: string, userId: string, access: SharedPathAccess) {
 		virtualPath = normalizePath(virtualPath)
 		const systemPath = this.virtualToSystemPathUnsafe(virtualPath)
 
@@ -2454,10 +2458,10 @@ export default class Files {
 
 		// Not their path: members may access paths the owner shared with them,
 		// contained to the shared folder
-		const share = await this.memberShares.shareGrantFor(virtualPath, userId)
-		if (!share) throw new Error(`[forbidden] '${virtualPath}'`)
-		const base = this.#physicalBaseOf(share.path)
-		return {virtualPath, systemPath, base, root: this.virtualToSystemPathUnsafe(share.path)}
+		const decision = await this.memberShares.authorize(virtualPath, userId, access)
+		if (decision.access === 'deny') throw new Error(`[forbidden] '${virtualPath}'`)
+		const base = this.#physicalBaseOf(decision.root)
+		return {virtualPath, systemPath, base, root: this.virtualToSystemPathUnsafe(decision.root)}
 	}
 
 	// Holds the root of what a request may reach, or with `parent` the
@@ -2488,8 +2492,8 @@ export default class Files {
 	// followed down from the root of what they may reach, which is held too.
 	// Where that ends is somewhere they may reach, and what the request does in
 	// it from there can't be led anywhere else: see HeldDirectory.
-	async holdDirectory(virtualPath: string, userId: string) {
-		const reach = await this.#authorize(virtualPath, userId)
+	async holdDirectory(virtualPath: string, userId: string, access: SharedPathAccess = 'read') {
+		const reach = await this.#authorize(virtualPath, userId, access)
 		await using root = await this.#holdRoot(reach)
 		return await root.descend(nodePath.relative(reach.root, reach.systemPath))
 	}
@@ -2497,9 +2501,11 @@ export default class Files {
 	// The same for the directory at a system path, making what is missing of it
 	async holdDirectoryMaking(systemPath: string, userId: string) {
 		// A base directory of the user's own that is missing is umbreld's to make
-		const {base, root} = await this.#authorize(this.systemToVirtualPath(systemPath), userId)
+		const {base, root} = await this.#authorize(this.systemToVirtualPath(systemPath), userId, 'write')
 		if (root === base) await fse.ensureDir(base)
-		return holdDirectoryMaking(systemPath, (existing) => this.holdDirectory(this.systemToVirtualPath(existing), userId))
+		return holdDirectoryMaking(systemPath, (existing) =>
+			this.holdDirectory(this.systemToVirtualPath(existing), userId, 'write'),
+		)
 	}
 
 	// Holds open the directory that the entry at a virtual path is in, for a
@@ -2510,8 +2516,12 @@ export default class Files {
 	// Without, a link is an entry like any other and is not followed. One that
 	// leads out of what they may reach is still refused, whatever is asked of
 	// it, as virtualToSystemPath() refuses it.
-	async holdEntry(virtualPath: string, userId: string, {followEntry = false}: {followEntry?: boolean} = {}) {
-		const reach = await this.#authorize(virtualPath, userId)
+	async holdEntry(
+		virtualPath: string,
+		userId: string,
+		{followEntry = false, access = 'read'}: {followEntry?: boolean; access?: SharedPathAccess} = {},
+	) {
+		const reach = await this.#authorize(virtualPath, userId, access)
 		const {systemPath, root} = reach
 		const entry = await (async () => {
 			if (systemPath !== root) {

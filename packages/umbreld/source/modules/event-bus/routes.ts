@@ -99,8 +99,8 @@ export default router({
 							// Members only receive changes to paths their account owns or
 							// paths the owner shared with them
 							if (isMember && ctx.umbreld.files.ownerOfPath(event.path) !== userId) {
-								const share = await ctx.umbreld.files.memberShares.shareGrantFor(event.path, userId)
-								if (!share) continue
+								const decision = await ctx.umbreld.files.memberShares.authorize(event.path, userId, 'read')
+								if (decision.access === 'deny') continue
 							}
 						}
 
