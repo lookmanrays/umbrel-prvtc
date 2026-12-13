@@ -15,6 +15,7 @@ permissions:
 jobs:
   amd64:
     name: Check the amd64 build is reproducible
+    if: github.repository != 'lookmanrays/umbrel-prvtc'
     runs-on: ubicloud-standard-16-ubuntu-2404
     defaults:
       run:

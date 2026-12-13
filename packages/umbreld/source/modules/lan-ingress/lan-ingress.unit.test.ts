@@ -3,12 +3,15 @@ import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import {once} from 'node:events'
+import type {ConnectionOptions} from 'node:tls'
 import {promisify} from 'node:util'
 
 import {describe, expect, test, vi} from 'vitest'
 import fse from 'fs-extra'
 import getPort from 'get-port'
+import {WebSocket, WebSocketServer} from 'ws'
 import type {AppGatewayConfig} from '../app-gateway/app-gateway.ts'
+import type {Principal} from '../auth/auth.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
 
 const {execaDollar, inspectContainer, getContainer, listContainers} = vi.hoisted(() => {
@@ -31,17 +34,28 @@ vi.mock('dockerode', () => ({
 
 import LanIngress, {appAuthDashboardRedirect} from './lan-ingress.ts'
 
-test('routes ready apps on the shared TLS listener and drops the host when the app is removed', async () => {
+test('enforces app grants across public TLS and protected direct routes', async () => {
 	const directory = temporaryDirectory()
 	await directory.createRoot()
 	const logger = {createChildLogger: () => logger, log: vi.fn(), error: vi.fn(), verbose: vi.fn()}
 	const apps = {instances: [{id: 'photos', state: 'ready'}]}
+	const member: Principal = {accountId: 'member', sessionId: 'test-session', actor: 'account'}
+	const token = 'valid-test-session'
+	let granted = false
 	const auth = {
-		authenticate: async (token: string | undefined) => {
-			if (token !== 'valid-test-session') throw new Error('Unauthorized')
-			return {accountId: 'owner'}
+		authenticate: async (candidate: string | undefined) => {
+			if (candidate !== token) throw new Error('Unauthorized')
+			return member
 		},
-		authorizeApp: vi.fn(),
+		authorizeApp: vi.fn(async (_principal: Principal, appId: string) => {
+			if (appId !== 'photos' || !granted) throw new Error('App access denied')
+		}),
+		consumeAppHandoff: vi.fn(async (_appId: string, _handoff: string) => ({
+			principal: member,
+			appGatewayToken: token,
+		})),
+		appAccessRevision: 7,
+		registerAppSocket: vi.fn(() => true),
 	}
 	vi.stubEnv('UMBREL_APP_SUBDOMAIN_DOMAIN', 'home.example.com')
 	const ingress = new LanIngress({dataDirectory: await directory.create(), logger, apps, auth} as never)
@@ -52,7 +66,19 @@ test('routes ready apps on the shared TLS listener and drops the host when the a
 		): Promise<void>
 		closeAllServers(): Promise<void>
 	}
-	const app = http.createServer((_request, response) => response.end('application')).listen(0, '127.0.0.1')
+	const received: Array<{url?: string; headers: http.IncomingHttpHeaders}> = []
+	const record = ({url, headers}: http.IncomingMessage) => received.push({url, headers})
+	const app = http
+		.createServer((request, response) => {
+			record(request)
+			response.end('application')
+		})
+		.listen(0, '127.0.0.1')
+	const webSockets = new WebSocketServer({server: app})
+	webSockets.on('connection', (socket, request) => {
+		record(request)
+		socket.send('application')
+	})
 	const dashboard = http.createServer((_request, response) => response.end('dashboard')).listen(0, '127.0.0.1')
 	await Promise.all([once(app, 'listening'), once(dashboard, 'listening')])
 	let listener: https.Server | undefined
@@ -76,20 +102,46 @@ test('routes ready apps on the shared TLS listener and drops the host when the a
 		])
 		const ca = await fse.readFile(ingress.serverCertificatePath)
 		const port = (dashboard.address() as net.AddressInfo).port
-		listener = await internals.createHttpsProxyServer(port, {routeAppSubdomains: true})
+		listener = await internals.createHttpsProxyServer(port, {
+			routeAppSubdomains: true,
+		})
 		listener.listen(0, '127.0.0.1')
 		await once(listener, 'listening')
 		const tlsPort = (listener.address() as net.AddressInfo).port
-		const request = (host: string, cookie?: string) =>
-			new Promise<{status?: number; location?: string; body: string}>((resolve, reject) => {
+		const request = (
+			host: string,
+			{
+				cookie,
+				path = '/',
+				body,
+				port = tlsPort,
+			}: {
+				cookie?: string
+				path?: string
+				body?: URLSearchParams
+				port?: number
+			} = {},
+		) =>
+			new Promise<{
+				status?: number
+				location?: string
+				cookies?: string[]
+				body: string
+			}>((resolve, reject) => {
 				https
-					.get(
+					.request(
 						{
 							host: '127.0.0.1',
-							port: tlsPort,
+							port,
+							path,
+							method: body ? 'POST' : 'GET',
 							servername: 'umbrel.local',
 							ca,
-							headers: {host, ...(cookie ? {cookie} : {})},
+							headers: {
+								host,
+								...(cookie ? {cookie} : {}),
+								...(body ? {'content-type': 'application/x-www-form-urlencoded'} : {}),
+							},
 							agent: false,
 						},
 						(response) => {
@@ -97,11 +149,17 @@ test('routes ready apps on the shared TLS listener and drops the host when the a
 							response.setEncoding('utf8')
 							response.on('data', (chunk) => (body += chunk))
 							response.on('end', () =>
-								resolve({status: response.statusCode, location: response.headers.location, body}),
+								resolve({
+									status: response.statusCode,
+									location: response.headers.location,
+									cookies: response.headers['set-cookie'],
+									body,
+								}),
 							)
 						},
 					)
 					.on('error', reject)
+					.end(body?.toString())
 			})
 
 		expect((await request('home.example.com')).body).toBe('dashboard')
@@ -115,40 +173,162 @@ test('routes ready apps on the shared TLS listener and drops the host when the a
 		await Promise.all(
 			portReservations.map((reservation) => new Promise<void>((resolve) => reservation.close(() => resolve()))),
 		)
-		await internals.updateAppMuxServers([
-			{
-				id: 'photos',
-				publicPort,
-				hiddenPort,
-				gateway: {
-					appId: 'photos',
-					appName: 'Photos',
-					appIcon: '',
-					targetProtocol: 'http',
-					targetHost: '127.0.0.1',
-					targetPort: appPort,
-					auth: false,
-					authWhitelist: ['*'],
-					authBlacklist: [],
-					trustUpstream: false,
-					timeout: 0,
+		const configureRoute = (auth: boolean, trustUpstream = false) =>
+			internals.updateAppMuxServers([
+				{
+					id: 'photos',
+					publicPort,
+					hiddenPort,
+					gateway: {
+						appId: 'photos',
+						appName: 'Photos',
+						appIcon: '',
+						targetProtocol: 'http',
+						targetHost: '127.0.0.1',
+						targetPort: appPort,
+						auth,
+						authWhitelist: [],
+						authBlacklist: [],
+						trustUpstream,
+						timeout: 0,
+					},
 				},
-			},
-		])
+			])
+		await configureRoute(false)
 		expect(ingress.getAppSubdomainOrigin('photos')).toBe('https://photos.home.example.com')
-		const denied = await request('photos.home.example.com')
+		const host = 'photos.home.example.com'
+		const path = '/albums/2026?view=grid&sort=date'
+		const secureCookie = `__Host-UMBREL_APP_SESSION_HTTPS=${token}; app-view=grid`
+		const denied = await request(host, {path, cookie: secureCookie})
 		expect(denied.status).toBe(302)
-		expect(denied.location).toBe('https://home.example.com/app-auth?origin=subdomain&app=photos&path=%2F')
-		const allowed = await request('photos.home.example.com', '__Host-UMBREL_APP_SESSION_HTTPS=valid-test-session')
+		expect(denied.location).toBe(
+			`https://home.example.com/app-auth?${new URLSearchParams({origin: 'subdomain', app: 'photos', path})}`,
+		)
+		expect(received).toHaveLength(0)
+		granted = true
+		const handoff = await request(host, {
+			path: '/umbrel_/api/v1/auth/handoff',
+			body: new URLSearchParams({handoff: 'test-handoff', r: path}),
+		})
+		expect(handoff).toMatchObject({status: 302, location: path})
+		expect(handoff.cookies?.[0]).toContain(`__Host-UMBREL_APP_SESSION_HTTPS=${token}`)
+		expect(handoff.cookies?.[0]).toContain('; Secure;')
+		expect(auth.consumeAppHandoff).toHaveBeenCalledWith('photos', 'test-handoff')
+		const allowed = await request(host, {path, cookie: secureCookie})
 		expect(allowed).toMatchObject({status: 200, body: 'application'})
-		expect(auth.authorizeApp).toHaveBeenCalledWith({accountId: 'owner'}, 'photos')
+		expect(auth.authorizeApp).toHaveBeenCalledWith(member, 'photos')
+		const tlsOptions: ConnectionOptions = {ca, servername: 'umbrel.local'}
+		const socket = new WebSocket(`wss://127.0.0.1:${tlsPort}${path}`, {
+			...tlsOptions,
+			headers: {host, cookie: secureCookie},
+		})
+		try {
+			const [message] = await once(socket, 'message')
+			expect(message.toString()).toBe('application')
+		} finally {
+			socket.terminate()
+		}
+		expect(auth.registerAppSocket).toHaveBeenCalledWith(member, 'photos', expect.any(net.Socket), 7)
+		expect(received).toHaveLength(2)
+		for (const request of received) {
+			expect(request).toMatchObject({
+				url: path,
+				headers: {
+					cookie: 'app-view=grid',
+					'x-forwarded-for': '127.0.0.1',
+					'x-forwarded-host': host,
+					'x-forwarded-proto': 'https',
+				},
+			})
+			expect(request.headers).not.toHaveProperty('x-umbrel-lan-ingress')
+		}
 		const local = await fetch(`http://127.0.0.1:${publicPort}/`)
 		expect(await local.text()).toBe('application')
+
+		await internals.updateAppMuxServers([])
+		await configureRoute(true)
+		const localOrigin = `http://127.0.0.1:${publicPort}`
+		const localUrl = `${localOrigin}${path}`
+		const forwardingHeaders = {
+			'x-forwarded-host': 'photos.proxy.example',
+			'x-forwarded-proto': 'https',
+			'x-forwarded-for': '192.0.2.10',
+			forwarded: 'proto=https;host=photos.proxy.example',
+		}
+		const localHeaders = {...forwardingHeaders, cookie: `UMBREL_APP_SESSION=${token}; app-view=grid`}
+		const direct = await fetch(localUrl, {redirect: 'manual'})
+		expect(direct.status).toBe(302)
+		expect(direct.headers.get('location')).toBe(
+			`http://127.0.0.1:2000/app-auth?${new URLSearchParams({origin: 'host', app: 'photos', path})}`,
+		)
+		const directHttp = await fetch(localUrl, {
+			headers: localHeaders,
+			redirect: 'manual',
+		})
+		expect(await directHttp.text()).toBe('application')
+		expect(received.at(-1)).toMatchObject({
+			url: path,
+			headers: {
+				cookie: 'app-view=grid',
+				'x-forwarded-host': `127.0.0.1:${publicPort}`,
+				'x-forwarded-proto': 'http',
+				'x-forwarded-for': '127.0.0.1',
+			},
+		})
+		expect(received.at(-1)?.headers).not.toHaveProperty('forwarded')
+		const directTls = await request(`127.0.0.1:${publicPort}`, {
+			port: publicPort,
+			path,
+			cookie: secureCookie,
+		})
+		expect(directTls).toMatchObject({status: 200, body: 'application'})
+		granted = false
+		expect(
+			(
+				await request(`127.0.0.1:${publicPort}`, {
+					port: publicPort,
+					path,
+					cookie: secureCookie,
+				})
+			).status,
+		).toBe(302)
+
+		await internals.updateAppMuxServers([])
+		await configureRoute(true, true)
+		const trustedLogin = await fetch(localUrl, {headers: forwardingHeaders, redirect: 'manual'})
+		expect(trustedLogin.status).toBe(302)
+		expect(trustedLogin.headers.get('location')).toBe(direct.headers.get('location'))
+		const trustedHandoff = await fetch(`${localOrigin}/umbrel_/api/v1/auth/handoff`, {
+			method: 'POST',
+			headers: forwardingHeaders,
+			body: new URLSearchParams({handoff: 'test-handoff', r: path}),
+			redirect: 'manual',
+		})
+		expect(trustedHandoff.status).toBe(302)
+		expect(trustedHandoff.headers.get('location')).toBe(path)
+		expect(trustedHandoff.headers.get('set-cookie')).toMatch(new RegExp(`^UMBREL_APP_SESSION=${token};`))
+		expect(trustedHandoff.headers.get('set-cookie')).not.toContain('; Secure;')
+		granted = true
+		const trustedHttp = await fetch(localUrl, {headers: localHeaders, redirect: 'manual'})
+		expect(await trustedHttp.text()).toBe('application')
+		const trustedSocket = new WebSocket(`ws://127.0.0.1:${publicPort}${path}`, {headers: localHeaders})
+		try {
+			const [message] = await once(trustedSocket, 'message')
+			expect(message.toString()).toBe('application')
+		} finally {
+			trustedSocket.terminate()
+		}
+		for (const request of received.slice(-2)) {
+			expect(request).toMatchObject({url: path, headers: {...forwardingHeaders, cookie: 'app-view=grid'}})
+			expect(request.headers).not.toHaveProperty('x-umbrel-lan-ingress')
+		}
 
 		await internals.updateAppMuxServers([])
 		expect(ingress.getAppSubdomainOrigin('photos')).toBeUndefined()
 		expect((await request('photos.home.example.com')).status).toBe(404)
 	} finally {
+		for (const socket of webSockets.clients) socket.terminate()
+		webSockets.close()
 		await internals.closeAllServers()
 		await Promise.all(
 			[app, dashboard, listener].map((server) =>

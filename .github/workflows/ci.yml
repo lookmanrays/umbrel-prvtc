@@ -20,6 +20,8 @@ jobs:
   # Route checks by repository and changed paths.
   detect-changes:
     name: Detect changes
+    # The fork runs engineering checks on its dev server.
+    if: github.repository != 'lookmanrays/umbrel-prvtc'
     permissions:
       contents: read
       pull-requests: read
