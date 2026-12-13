@@ -12,6 +12,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 from urllib.parse import urlsplit
 
@@ -158,10 +159,28 @@ def verify_files(bundle, receipt, *, sealed):
     check_checkpoint(bundle / DATABASE)
 
 
-def seal(bundle, approval):
+def verify_native_snapshot(repository_config, receipt):
+    private_file(repository_config)
+    with TemporaryDirectory(prefix="umbrel-native-store-") as directory:
+        scratch = Path(directory).resolve(strict=True)
+        device = private_directory(scratch)
+        restored = scratch / STORE
+        # A stock snapshot can carry wider mode bits than the protected pair.
+        # Read only the selected store and keep the restore under the private umask.
+        subprocess.run(
+            ["kopia", f"--config-file={repository_config}", "snapshot", "restore",
+             "--skip-owners", "--skip-permissions", f"{receipt['nativeSnapshot']}/{STORE}", str(restored)],
+            check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        require(file_digest(restored, device) == receipt["files"][STORE],
+                "The native snapshot store differs from the paired store")
+
+
+def seal(bundle, approval, repository_config):
     payload = read_metadata(approval)
     receipt = parse_receipt(payload)
     verify_files(bundle, receipt, sealed=False)
+    verify_native_snapshot(repository_config, receipt)
     with (bundle / MANIFEST).open("xb") as manifest:
         manifest.write(payload)
         manifest.flush()
@@ -174,7 +193,7 @@ def seal(bundle, approval):
     return hashlib.sha256(payload).hexdigest()
 
 
-def verify(bundle, expected_digest, installation, build, issuer, native_snapshot):
+def verify(bundle, expected_digest, installation, build, issuer, native_snapshot, repository_config):
     device = private_directory(bundle)
     payload = read_metadata(bundle / MANIFEST, device)
     require(digest(expected_digest) and hashlib.sha256(payload).hexdigest() == expected_digest,
@@ -184,6 +203,7 @@ def verify(bundle, expected_digest, installation, build, issuer, native_snapshot
         receipt["installation"], receipt["sourceBuild"], receipt["issuer"], receipt["nativeSnapshot"],
     ), "The pair does not match the authorized recovery context")
     verify_files(bundle, receipt, sealed=True)
+    verify_native_snapshot(repository_config, receipt)
 
 
 def main():
@@ -192,8 +212,10 @@ def main():
     seal_args = commands.add_parser("seal")
     seal_args.add_argument("bundle", type=Path)
     seal_args.add_argument("approval", type=Path)
+    seal_args.add_argument("--repository-config", type=Path, required=True)
     verify_args = commands.add_parser("verify")
     verify_args.add_argument("bundle", type=Path)
+    verify_args.add_argument("--repository-config", type=Path, required=True)
     for key in ("receipt-sha256", "installation", "build", "issuer", "native-snapshot"):
         verify_args.add_argument(f"--{key}", required=True)
     options = parser.parse_args()
@@ -201,10 +223,10 @@ def main():
     try:
         require(os.geteuid() == 0, "The pair operation requires local root custody")
         if options.command == "seal":
-            print(seal(options.bundle, options.approval))
+            print(seal(options.bundle, options.approval, options.repository_config))
         else:
             verify(options.bundle, options.receipt_sha256, options.installation, options.build,
-                   options.issuer, options.native_snapshot)
+                   options.issuer, options.native_snapshot, options.repository_config)
             print("Verified staged pair. Normal access remains held.")
     except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error, subprocess.SubprocessError):
         # Parser and filesystem errors can contain private config or paths.

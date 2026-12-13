@@ -119,16 +119,26 @@ ordering outside the scope of any proposed restore.
 ```
 
 ```sh
-python3 -I /usr/lib/umbrel-rauthy/backup-pair.py seal "$pair_stage" "$approval_json"
-kopia --config-file="$repository_config" snapshot create --json "$pair_stage"
+receipt_sha256=$(python3 -I /usr/lib/umbrel-rauthy/backup-pair.py seal \
+  "$pair_stage" "$approval_json" --repository-config "$repository_config") &&
+  kopia --config-file="$repository_config" snapshot create --json "$pair_stage"
 ```
 
 Use the existing independently encrypted repository and its protected
 configuration. Retain the seal's receipt SHA-256, both snapshot manifest IDs,
 the pair's root object ID, and the common checkpoint record in independent
-custody. The tool checks evidence
-against staged bytes. The authenticated maintenance caller establishes the
-writer hold, observes the source build and chooses the checkpoints.
+custody. The helper uses the stock `kopia` on the local root path to restore
+only `umbrel.yaml` from the exact selected native snapshot into private
+scratch. The staged store and the restored native store must match the
+receipt's digest before Kopia can upload the pair. The authenticated
+maintenance caller establishes the writer hold, observes the source build
+and chooses the checkpoints.
+
+If sealing fails or is interrupted, keep the old stage private and out of
+the repository. Reconcile any existing paired snapshot after an interrupted
+upload. If a new capture is needed, start with a fresh private stage and
+repeat the checks. An incomplete `pair.json` never authorizes upload or
+restore.
 
 Reconnect independently to the encrypted repository for the restore test.
 Confirm the paired snapshot manifest ID resolves to the retained root object
@@ -136,11 +146,17 @@ ID in `kopia snapshot list --json`. Restore that object into a new disposable
 private directory using the expected context from independent custody.
 
 ```sh
-kopia --config-file="$restore_repository_config" snapshot restore "$paired_root_object" "$restore_stage"
-python3 -I /usr/lib/umbrel-rauthy/backup-pair.py verify "$restore_stage" \
-  --receipt-sha256 "$receipt_sha256" --installation "$installation" \
-  --build "$verified_build" --issuer "$expected_issuer" --native-snapshot "$native_snapshot"
+kopia --config-file="$restore_repository_config" snapshot restore "$paired_root_object" "$restore_stage" &&
+  python3 -I /usr/lib/umbrel-rauthy/backup-pair.py verify "$restore_stage" \
+    --repository-config "$restore_repository_config" \
+    --receipt-sha256 "$receipt_sha256" --installation "$installation" \
+    --build "$verified_build" --issuer "$expected_issuer" --native-snapshot "$native_snapshot"
 ```
+
+Use the protected configuration of the independently reconnected read-only
+repository. Verification checks the retained receipt and target context,
+then compares the staged store with a fresh readback of that exact native
+snapshot. A valid snapshot with different native contents holds recovery.
 
 Keep the destination isolated from ordinary Umbrel and issuer paths. Use the
 same pinned issuer build in a private service context with an empty state
