@@ -20,7 +20,10 @@ import LanIngress from './lan-ingress.ts'
 
 type ProxyFactory = {
 	createHttpProxyServer(port: number, protocol: 'http'): http.Server
-	createHttpsProxyServer(port: number, options?: {includeForwardedFor?: boolean}): Promise<https.Server>
+	createHttpsProxyServer(
+		port: number,
+		options?: {includeForwardedFor?: boolean; appGateway?: boolean},
+	): Promise<https.Server>
 }
 
 const logger = {createChildLogger: () => logger, verbose: () => {}, log: () => {}, error: () => {}}
@@ -124,8 +127,7 @@ async function createProxy(protocol: 'http' | 'https', upstreamPort: number, gat
 		}
 		return protocol === 'http'
 			? ingress.createHttpProxyServer(upstreamPort, 'http')
-			: // Match app routes, which don't add X-Forwarded-For in front of the gateway.
-				await ingress.createHttpsProxyServer(upstreamPort, {includeForwardedFor: !gateway})
+			: await ingress.createHttpsProxyServer(upstreamPort, {includeForwardedFor: !gateway, appGateway: gateway})
 	} finally {
 		httpSpy.mockRestore()
 		httpsSpy.mockRestore()

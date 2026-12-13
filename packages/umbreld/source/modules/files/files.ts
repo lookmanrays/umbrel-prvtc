@@ -55,7 +55,9 @@ import type {PublishedFileRevision} from './file-index-enrichment.ts'
 import {lookupMimeType} from './mime.ts'
 
 import type Umbreld from '../../index.ts'
-import {OWNER_USER_ID} from '../user/constants.ts'
+import {isValidMemberId as isValidSlug, OWNER_USER_ID} from '../user/constants.ts'
+
+export {isValidSlug}
 
 const ALL_OPERATIONS = [
 	'copy',
@@ -2629,13 +2631,6 @@ export default class Files {
 function match(path: string, patterns: string[]) {
 	// TODO: Cache Regex creation if perf becomes an issue
 	return patterns.some((pattern) => minimatch(path, pattern, {dot: true}))
-}
-
-// Resolve traversals and always trim trailing trash
-// Member user id slugs are safe single path segments: start with a letter, then
-// letters/digits/dashes. Usable as a directory name and can't contain traversal.
-export function isValidSlug(slug: string): boolean {
-	return /^[A-Za-z][A-Za-z0-9-]*$/.test(slug)
 }
 
 export function isPathInsideOrEqual(basePath: string, candidatePath: string): boolean {

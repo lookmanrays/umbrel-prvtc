@@ -23,6 +23,8 @@ const validateSemanticVersion = z.string().refine(semver.valid, {
 	message: 'invalid semantic version',
 })
 
+const AppSsoCapabilitySchema = z.enum(['immich-web', 'gateway-own-login'])
+
 export const AppManifestFolderAccessMountSchema = z.object({
 	service: z.string().optional(),
 	targetPath: z.string(),
@@ -118,6 +120,7 @@ export const AppManifestSchema = z.object({
 	torOnly: z.boolean().optional(),
 	requiresHttps: z.boolean().optional(),
 	nativeTlsHostnameSuffixes: NativeTlsHostnameSuffixesSchema.optional(),
+	sso: AppSsoCapabilitySchema.optional(),
 	// In bytes
 	installSize: z.number().int().optional(),
 	// TODO: Define this type
@@ -169,6 +172,9 @@ export function validateManifest(parsed: unknown): AppManifest {
 			.strict()
 			.safeParse(parsed.storage)
 		if (!storage.success) throw new Error('invalid manifest storage')
+	}
+	if (parsed.sso !== undefined && !AppSsoCapabilitySchema.safeParse(parsed.sso).success) {
+		throw new Error('invalid manifest SSO capability')
 	}
 
 	// TODO (apps refactor): switch to semantic versions?
