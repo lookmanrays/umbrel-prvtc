@@ -1718,6 +1718,8 @@
   "login-with-umbrel.title": "Prijavi se pomoću Umbrel",
   "login.greeting": "Lijepo te opet vidjeti, {{name}}",
   "login.greeting-short": "Lijepo te opet vidjeti",
+  "login.identity-provider": "Prijavi se putem pružatelja identiteta",
+  "login.identity-provider-failed": "Prijavu putem pružatelja identiteta nije bilo moguće dovršiti.",
   "login.password-label": "Lozinka",
   "login.password.submit": "Prijavi se",
   "login.subtitle": "Unesi svoju Umbrel lozinku za prijavu",

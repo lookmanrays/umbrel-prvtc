@@ -1667,6 +1667,8 @@
 	"login-with-umbrel.title": "Log in with Umbrel",
 	"login.greeting": "Welcome back, {{name}}",
 	"login.greeting-short": "Welcome back",
+	"login.identity-provider": "Sign in with identity provider",
+	"login.identity-provider-failed": "Identity sign-in could not be completed.",
 	"login.password-label": "Password",
 	"login.password.submit": "Log in",
 	"login.subtitle": "Enter your Umbrel password to log in",

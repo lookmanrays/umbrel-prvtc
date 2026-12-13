@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Σύνδεση με Umbrel",
   "login.greeting": "Καλώς ήρθες ξανά, {{name}}",
   "login.greeting-short": "Καλώς ήρθες ξανά",
+  "login.identity-provider": "Σύνδεση με πάροχο ταυτότητας",
+  "login.identity-provider-failed": "Δεν ήταν δυνατή η ολοκλήρωση της σύνδεσης μέσω του παρόχου ταυτότητας.",
   "login.password-label": "Κωδικός",
   "login.password.submit": "Σύνδεση",
   "login.subtitle": "Βάλε τον κωδικό Umbrel σου για να συνδεθείς",

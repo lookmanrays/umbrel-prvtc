@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Влез с Umbrel",
   "login.greeting": "Добре дошъл отново, {{name}}",
   "login.greeting-short": "Добре дошъл отново",
+  "login.identity-provider": "Влез чрез доставчик на идентичност",
+  "login.identity-provider-failed": "Входът чрез доставчика на идентичност не можа да бъде завършен.",
   "login.password-label": "Парола",
   "login.password.submit": "Влез",
   "login.subtitle": "Въведи паролата си за Umbrel, за да влезеш",

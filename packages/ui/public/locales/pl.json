@@ -1769,6 +1769,8 @@
   "login-with-umbrel.title": "Zaloguj się przez Umbrel",
   "login.greeting": "Witaj ponownie, {{name}}",
   "login.greeting-short": "Witaj ponownie",
+  "login.identity-provider": "Zaloguj się przez dostawcę tożsamości",
+  "login.identity-provider-failed": "Nie udało się dokończyć logowania przez dostawcę tożsamości.",
   "login.password-label": "Hasło",
   "login.password.submit": "Zaloguj się",
   "login.subtitle": "Wpisz hasło do Umbrel, aby się zalogować",

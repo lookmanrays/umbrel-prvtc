@@ -1667,6 +1667,8 @@
   "login-with-umbrel.title": "Log ind med Umbrel",
   "login.greeting": "Velkommen tilbage, {{name}}",
   "login.greeting-short": "Velkommen tilbage",
+  "login.identity-provider": "Log ind med en identitetsudbyder",
+  "login.identity-provider-failed": "Det var ikke muligt at logge ind via identitetsudbyderen.",
   "login.password-label": "Adgangskode",
   "login.password.submit": "Log ind",
   "login.subtitle": "Indtast din Umbrel-adgangskode for at logge ind",

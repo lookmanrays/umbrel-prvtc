@@ -1769,6 +1769,8 @@
   "login-with-umbrel.title": "Přihlásit se přes Umbrel",
   "login.greeting": "Vítej zpět, {{name}}",
   "login.greeting-short": "Vítej zpět",
+  "login.identity-provider": "Přihlásit se přes poskytovatele identity",
+  "login.identity-provider-failed": "Přihlášení přes poskytovatele identity se nepodařilo dokončit.",
   "login.password-label": "Heslo",
   "login.password.submit": "Přihlásit se",
   "login.subtitle": "Zadej heslo ke svému Umbrel pro přihlášení",

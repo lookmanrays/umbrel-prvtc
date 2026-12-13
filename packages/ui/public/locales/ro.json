@@ -1718,6 +1718,8 @@
   "login-with-umbrel.title": "Conectează-te cu Umbrel",
   "login.greeting": "Bine ai revenit, {{name}}",
   "login.greeting-short": "Bine ai revenit",
+  "login.identity-provider": "Conectează-te cu un furnizor de identitate",
+  "login.identity-provider-failed": "Conectarea prin furnizorul de identitate nu a putut fi finalizată.",
   "login.password-label": "Parolă",
   "login.password.submit": "Conectează-te",
   "login.subtitle": "Introdu parola ta Umbrel pentru a te conecta",

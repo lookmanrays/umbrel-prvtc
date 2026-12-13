@@ -1616,6 +1616,8 @@
   "login-with-umbrel.title": "使用 Umbrel 登录",
   "login.greeting": "欢迎回来，{{name}}",
   "login.greeting-short": "欢迎回来",
+  "login.identity-provider": "使用身份提供商登录",
+  "login.identity-provider-failed": "无法通过身份提供商完成登录。",
   "login.password-label": "密码",
   "login.password.submit": "登录",
   "login.subtitle": "输入你的 Umbrel 密码以登录",
