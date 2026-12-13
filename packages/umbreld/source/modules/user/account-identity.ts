@@ -54,7 +54,7 @@ const accountStateSchema = z.object({
 
 const subjectKey = ({issuer, subject}: OidcSubject) => JSON.stringify([issuer, subject])
 
-function readAccounts(store: unknown) {
+export function readAccounts(store: unknown) {
 	const result = accountStateSchema.safeParse(store)
 	if (!result.success) return undefined
 
