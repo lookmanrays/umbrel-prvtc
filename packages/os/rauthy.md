@@ -70,20 +70,99 @@ handoff. Purging the export leaves the API credentials valid until expiry or
 explicit provider revocation. Enroll the operator's factor and rotate the
 first password using the normal private Rauthy interfaces.
 
-## Backup inclusion
+## Paired backup and isolated restore
 
-Pair the supported native Hiqlite checkpoint with the matching protected
-`config/` files, encryption keyring, TLS/RP settings and client registration
-references during the accepted write hold. Include that pair in the
-independently encrypted backup with the matching Umbrel links and grants.
-The stock daemon-directory backup does not cover this Rugix system service
-path. Omit the bootstrap export, owner input, reservation and interrupted
-staging state from the routine paired backup. Re-establish the root-owned
-first-start reservation during explicit restore so database loss continues
-to hold provisioning. Keep restore private until the native database,
-keyring, newer revocations, Umbrel grants and relying-party sessions are
-reconciled. R2-27/R2-35 still own integrated restore and bulk-session
-invalidation checks.
+Use the authenticated local recovery path. During one verified writer hold,
+take the stock independent encrypted Umbrel backup and request a native
+Hiqlite checkpoint through Rauthy's authenticated backup operation. Confirm
+that the selected checkpoint completed in that same window and retain the
+exact native Umbrel snapshot ID. The stock backup covers the daemon data
+directory. The Rugix Rauthy service path needs its own paired snapshot.
+
+In private staging, place the exact checkpoint at `checkpoint.db`, the
+matching native identity store at `umbrel.yaml`, and the protected issuer
+configuration under `config/`. Include `config.toml`, its fixed companion
+`secrets.toml` when used, the referenced TLS material and optional probe CA.
+Use root-owned directories with mode `0700` and regular root-owned files with
+mode `0600`, without extended or inherited ACLs. The pair excludes live DB
+and WAL, bootstrap export, owner input, and provisioning state. Keep this
+plaintext stage private until it has been copied to the encrypted repository.
+
+Prepare a separate private approval JSON from the verified capture records.
+Use the exact fields below. `installation` is the independently verified
+installation identity as a SHA-256, `sourceBuild` the exact source Git
+commit, `nativeSnapshot` the stock Kopia snapshot manifest ID, and
+`configRoot` the canonical path used by the issuer's configured TLS references.
+`hold.id` identifies the approved hold record by SHA-256. `hold.from` and
+`hold.to` are ordered UTC timestamps with offsets. `files` maps every
+relative payload path to its SHA-256. Retain the approval and checkpoint
+ordering outside the scope of any proposed restore.
+
+```json
+{
+  "version": 1,
+  "rauthy": "0.38.3",
+  "installation": "<installation SHA-256>",
+  "sourceBuild": "<verified Git commit>",
+  "issuer": "https://issuer.example.invalid/auth/v1/",
+  "configRoot": "<canonical issuer configuration path>",
+  "nativeSnapshot": "<stock Kopia manifest ID>",
+  "hold": {"id": "<hold record SHA-256>", "from": "<UTC start>", "to": "<UTC end>"},
+  "files": {
+    "umbrel.yaml": "<SHA-256>",
+    "checkpoint.db": "<SHA-256>",
+    "config/config.toml": "<SHA-256>",
+    "config/server.crt": "<SHA-256>",
+    "config/server.key": "<SHA-256>"
+  }
+}
+```
+
+```sh
+python3 -I /usr/lib/umbrel-rauthy/backup-pair.py seal "$pair_stage" "$approval_json"
+kopia --config-file="$repository_config" snapshot create --json "$pair_stage"
+```
+
+Use the existing independently encrypted repository and its protected
+configuration. Retain the seal's receipt SHA-256, both snapshot manifest IDs,
+the pair's root object ID, and the common checkpoint record in independent
+custody. The tool checks evidence
+against staged bytes. The authenticated maintenance caller establishes the
+writer hold, observes the source build and chooses the checkpoints.
+
+Reconnect independently to the encrypted repository for the restore test.
+Confirm the paired snapshot manifest ID resolves to the retained root object
+ID in `kopia snapshot list --json`. Restore that object into a new disposable
+private directory using the expected context from independent custody.
+
+```sh
+kopia --config-file="$restore_repository_config" snapshot restore "$paired_root_object" "$restore_stage"
+python3 -I /usr/lib/umbrel-rauthy/backup-pair.py verify "$restore_stage" \
+  --receipt-sha256 "$receipt_sha256" --installation "$installation" \
+  --build "$verified_build" --issuer "$expected_issuer" --native-snapshot "$native_snapshot"
+```
+
+Keep the destination isolated from ordinary Umbrel and issuer paths. Use the
+same pinned issuer build in a private service context with an empty state
+directory and the verified config and keyring available at their expected
+paths. Set `HQL_BACKUP_RESTORE=file:/absolute/path/to/checkpoint.db` only for
+that private process. Check trusted issuer discovery and the expected restored
+identities and clients. Stop the process cleanly, discard the one-shot setting,
+and verify a normal restart in the same private context. Check that the normal
+service remains held. The packaged normal unit only starts with initialized
+state and uses a clean environment.
+
+Keep surviving newer Umbrel state separately protected. Reconcile from the
+latest complete trusted authority and preserve denies, later revocations and
+tombstones before any activation. A restore may also reintroduce provider
+sessions, credentials or identities. The pinned bulk withdrawal returned HTTP
+500. The prior per-user check covered two synthetic users and their operator.
+R2-35 must verify complete eligible issuer identity coverage, individual
+results if using per-user withdrawal, refresh credentials, already-issued
+tokens and each relying party's own sessions. Preserve the first-start
+reservation during any later separately authorized installed recovery. R2-28
+owns the installed startup and activation fence.
+[Pinned Rauthy recovery](https://github.com/sebadob/rauthy/blob/a41d67c50a4370eb0127faac7eb9da0678e92256/book/src/config/backup.md)
 
 Immich Web's documented HTTPS callbacks are `/auth/login` for web sign-in
 and `/user-settings` for linking an existing account in the web client. The
