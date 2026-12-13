@@ -1,4 +1,5 @@
 import {formatDistanceToNowStrict} from 'date-fns'
+import {useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {TbDeviceDesktop, TbDeviceMobile, TbHelp} from 'react-icons/tb'
 import {useNavigate} from 'react-router-dom'
@@ -13,6 +14,10 @@ import {finishBrowserLogout} from '@/modules/auth/logout'
 import {parseNativeSessionClient, parseSessionUserAgent, SessionClient} from '@/modules/auth/session-user-agent'
 import {useConfirmation} from '@/providers/confirmation'
 import {BackButton, useSettingsDialogProps} from '@/routes/settings/_components/shared'
+import {
+	LocalSessionRevocationNotice,
+	type SessionRevocationResult,
+} from '@/routes/settings/_components/users-access-panel'
 import {RouterOutput, trpcReact} from '@/trpc/trpc'
 import {languageCodeToDateLocale} from '@/utils/date-time'
 
@@ -30,6 +35,7 @@ type SessionsViewProps = {
 	revokeOtherSessions?: () => Promise<{revokedCount: number}>
 	revokeAllSessions?: () => Promise<{revokedCount: number; revokedCurrent: boolean}>
 	managedAccountName?: string
+	showRevocationNotice?: boolean
 }
 
 export function SessionsPanel({onBack, backLabel}: {onBack?: () => void; backLabel?: string}) {
@@ -57,10 +63,12 @@ export function ManagedSessionsPanel({
 	userId,
 	accountName,
 	onBack,
+	showRevocationNotice = false,
 }: {
 	userId: string
 	accountName: string
 	onBack: () => void
+	showRevocationNotice?: boolean
 }) {
 	const utils = trpcReact.useUtils()
 	const sessionsQ = trpcReact.user.listAccountSessions.useQuery({userId})
@@ -79,6 +87,7 @@ export function ManagedSessionsPanel({
 			revokeSession={(sessionId) => revokeSessionMut.mutateAsync({userId, sessionId})}
 			revokeAllSessions={() => revokeAllSessionsMut.mutateAsync({userId})}
 			managedAccountName={accountName}
+			showRevocationNotice={showRevocationNotice}
 		/>
 	)
 }
@@ -95,9 +104,24 @@ function SessionsView({
 	revokeOtherSessions: revokeOtherSessionsMutation,
 	revokeAllSessions: revokeAllSessionsMutation,
 	managedAccountName,
+	showRevocationNotice,
 }: SessionsViewProps) {
 	const {t, i18n} = useTranslation()
 	const confirm = useConfirmation()
+	const [revocation, setRevocation] = useState<SessionRevocationResult | 'failed'>()
+
+	const trackRevocation = async <T extends SessionRevocationResult>(action: () => Promise<T>) => {
+		if (!showRevocationNotice) return action()
+		setRevocation(undefined)
+		try {
+			const result = await action()
+			setRevocation(result)
+			return result
+		} catch (error) {
+			setRevocation('failed')
+			throw error
+		}
+	}
 
 	const confirmAction = async (title: string, message: string, action: string) => {
 		try {
@@ -124,9 +148,9 @@ function SessionsView({
 		if (!confirmed) return
 
 		try {
-			const result = await revokeSessionMutation(session.id)
+			const result = await trackRevocation(() => revokeSessionMutation(session.id))
 			if (result.revokedCurrent) return finishBrowserLogout()
-			if (!result.revoked) throw new Error('Session no longer exists')
+			if (!result.revoked && !showRevocationNotice) throw new Error('Session no longer exists')
 			await refreshSessions()
 		} catch {
 			toast.error(t('active-logins.logout-error'), {area: 'settings'})
@@ -163,7 +187,7 @@ function SessionsView({
 		if (!confirmed) return
 
 		try {
-			const result = await revokeAllSessionsMutation()
+			const result = await trackRevocation(revokeAllSessionsMutation)
 			if (result.revokedCurrent) return finishBrowserLogout()
 			await refreshSessions()
 		} catch {
@@ -182,6 +206,7 @@ function SessionsView({
 						: t('active-logins.description')}
 				</p>
 			</div>
+			{showRevocationNotice && <LocalSessionRevocationNotice result={revocation} />}
 
 			{isLoading ? (
 				<div className='flex min-h-32 items-center justify-center'>
