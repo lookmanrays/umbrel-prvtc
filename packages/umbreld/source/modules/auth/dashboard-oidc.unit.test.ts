@@ -11,6 +11,7 @@ import cookieParser from 'cookie-parser'
 import express from 'express'
 import {exportJWK, generateKeyPair, SignJWT} from 'jose'
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
+import {z} from 'zod'
 
 import type Umbreld from '../../index.ts'
 import createDashboardOidcRouter from '../server/dashboard-oidc.ts'
@@ -50,6 +51,12 @@ let selectedSubject: string
 let authenticatedAt: number
 let exchanges: number
 const authorizations = new Map<string, URLSearchParams>()
+
+function deferred() {
+	let resolve!: () => void
+	const promise = new Promise<void>((done) => (resolve = done))
+	return {promise, resolve}
+}
 
 function listen(server: Server) {
 	servers.push(server)
@@ -237,7 +244,8 @@ async function begin(name: string) {
 	expect(response.status).toBe(200)
 	const trackingCookie = response.headers.getSetCookie()[0]!
 	expect(trackingCookie).toMatch(/^__Host-.*; Path=\/;.*HttpOnly; Secure; SameSite=Lax/)
-	const parameters = new URL((await response.json()).authorizationUrl).searchParams
+	const {authorizationUrl} = z.object({authorizationUrl: z.string()}).parse(await response.json())
+	const parameters = new URL(authorizationUrl).searchParams
 	expect(parameters.get('prompt')).toBe('login')
 	expect(parameters.get('max_age')).toBe('0')
 	expect(parameters.get('scope')).toBe('openid')
@@ -281,7 +289,7 @@ test('binds owner and member dashboard credentials to their own native sessions 
 		expect(browserCookie).toMatch(/HttpOnly; Secure; SameSite=Lax/)
 		expect(cookies.some((cookie) => cookie.startsWith(APP_GATEWAY_HTTPS_COOKIE_NAME + '='))).toBe(true)
 		const browserToken = decodeURIComponent(browserCookie.split(';')[0]!.split('=')[1]!)
-		const {dashboardToken} = await completed.json()
+		const {dashboardToken} = z.object({dashboardToken: z.string()}).parse(await completed.json())
 		await expect(native.authenticateDashboardCredentials(dashboardToken)).rejects.toThrow()
 		const principal = await native.authenticateDashboardCredentials(dashboardToken, browserToken)
 		expect(principal.accountId).toBe(accountId)
@@ -356,7 +364,7 @@ test('reads the current native link again when the browser completes the callbac
 			'members',
 			members.map((member) =>
 				member.id === activeMember && member.oidcLink
-					? {...member, oidcLink: {...member.oidcLink, status: 'disabled'}}
+					? {...member, oidcLink: {...member.oidcLink, status: 'disabled' as const}}
 					: member,
 			),
 		)
@@ -391,8 +399,8 @@ test('a handoff that expires in the native write queue leaves the durable sessio
 	const flow = await begin('queued-completion')
 	expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/login/oidc-complete')
 
-	const release = Promise.withResolvers<void>()
-	const queued = Promise.withResolvers<void>()
+	const release = deferred()
+	const queued = deferred()
 	const getWriteLock = FileStore.prototype.getWriteLock
 	const lockSpy = vi.spyOn(FileStore.prototype, 'getWriteLock').mockImplementation(function (
 		this: typeof FileStore.prototype,
