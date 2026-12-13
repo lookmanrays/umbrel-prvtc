@@ -32,11 +32,21 @@ export async function completeDashboardOidc() {
 	}
 }
 
-export function DashboardOidcButton({disabled}: {disabled: boolean}) {
+const outcomeMessages = {
+	'enrollment-required': 'login.identity-provider-enrollment-required',
+	'reconnect-required': 'login.identity-provider-reconnect-required',
+	denied: 'login.identity-provider-denied',
+	'issuer-unavailable': 'login.identity-provider-unavailable',
+} as const
+
+// Display-only outcome from a trusted sign-in transaction, without account details.
+export type DashboardOidcOutcome = keyof typeof outcomeMessages
+
+export function DashboardOidcButton({disabled, outcome}: {disabled: boolean; outcome?: DashboardOidcOutcome}) {
 	const {t} = useTranslation()
 	const [enabled, setEnabled] = useState(false)
-	const [pending, setPending] = useState(false)
-	const [failed, setFailed] = useState(() => new URLSearchParams(location.search).get('oidc') === 'failed')
+	const [attempt, setAttempt] = useState<'returned' | 'starting' | 'failed'>('returned')
+	const pending = attempt === 'starting'
 	useEffect(() => {
 		const controller = new AbortController()
 		void fetch(`${API}/status`, {signal: controller.signal, mode: 'same-origin', redirect: 'error'})
@@ -48,17 +58,19 @@ export function DashboardOidcButton({disabled}: {disabled: boolean}) {
 	}, [])
 	if (!enabled) return null
 
+	const returnedFailure = new URLSearchParams(location.search).get('oidc') === 'failed'
+	const outcomeMessage = attempt === 'returned' && outcome ? outcomeMessages[outcome] : undefined
+	const showGenericFailure = attempt === 'failed' || (attempt === 'returned' && returnedFailure)
+
 	async function start() {
-		setPending(true)
-		setFailed(false)
+		setAttempt('starting')
 		try {
 			const {authorizationUrl} = await post('start')
 			const target = new URL(authorizationUrl)
 			if (target.protocol !== 'https:') throw new Error('Invalid identity sign-in destination')
 			window.location.assign(target.href)
 		} catch {
-			setPending(false)
-			setFailed(true)
+			setAttempt('failed')
 		}
 	}
 
@@ -67,9 +79,11 @@ export function DashboardOidcButton({disabled}: {disabled: boolean}) {
 			<Button type='button' disabled={disabled || pending} onClick={() => void start()}>
 				{t('login.identity-provider', {defaultValue: 'Sign in with identity provider'})}
 			</Button>
-			{failed && (
+			{(outcomeMessage || showGenericFailure) && (
 				<p role='status' className='text-center text-13'>
-					{t('login.identity-provider-failed', {defaultValue: 'Identity sign-in could not be completed.'})}
+					{outcomeMessage
+						? t(outcomeMessage)
+						: t('login.identity-provider-failed', {defaultValue: 'Identity sign-in could not be completed.'})}
 				</p>
 			)}
 		</div>
