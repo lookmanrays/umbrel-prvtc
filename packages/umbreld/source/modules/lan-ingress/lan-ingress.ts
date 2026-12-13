@@ -60,6 +60,7 @@ type IngressPortMapping = {
 
 type UmbrelProxyOptions = {
 	includeForwardedFor?: boolean
+	appGateway?: boolean
 	pathPrefix?: string
 	redirectUnexpectedAppAuthNavigation?: boolean
 	routeAppSubdomains?: boolean
@@ -929,7 +930,10 @@ export default class LanIngress {
 				await this.listen(gatewayServer, 0, '127.0.0.1')
 				upstreamPort = this.serverPort(gatewayServer)
 			}
-			const httpsProxyServer = await this.createHttpsProxyServer(upstreamPort, {includeForwardedFor: false})
+			const httpsProxyServer = await this.createHttpsProxyServer(upstreamPort, {
+				includeForwardedFor: false,
+				appGateway: gatewayServer !== undefined,
+			})
 			// The app owns its public port; nftables sends LAN traffic through this mux.
 			await this.listen(httpsProxyServer, 0, '127.0.0.1')
 			const server = this.createMuxServer({
@@ -984,7 +988,10 @@ export default class LanIngress {
 			await this.listen(server, 0, '127.0.0.1')
 			entry.publicGateway = {
 				server,
-				proxy: this.createProxyMiddleware(this.serverPort(server), 'https', {includeForwardedFor: false}),
+				proxy: this.createProxyMiddleware(this.serverPort(server), 'https', {
+					includeForwardedFor: false,
+					appGateway: true,
+				}),
 			}
 		} catch (error) {
 			await this.closeServer(server)
@@ -1126,7 +1133,11 @@ export default class LanIngress {
 
 	private async createHttpsProxyServer(upstreamPort: number, options: UmbrelProxyOptions = {}) {
 		const {includeForwardedFor = true, pathPrefix, routeAppSubdomains = false} = options
-		const middleware = this.createProxyMiddleware(upstreamPort, 'https', {includeForwardedFor, pathPrefix})
+		const middleware = this.createProxyMiddleware(upstreamPort, 'https', {
+			includeForwardedFor,
+			pathPrefix,
+			appGateway: options.appGateway,
+		})
 		const server = https.createServer(
 			{
 				cert: await fse.readFile(this.serverCertificatePath),
@@ -1171,7 +1182,7 @@ export default class LanIngress {
 	private createProxyMiddleware(
 		upstreamPort: number,
 		originalProtocol: 'http' | 'https',
-		{includeForwardedFor = true, pathPrefix}: UmbrelProxyOptions = {},
+		{includeForwardedFor = true, pathPrefix, appGateway = false}: UmbrelProxyOptions = {},
 	): RequestHandler {
 		const rewritePath = pathPrefix
 			? (path: string) =>
@@ -1199,7 +1210,10 @@ export default class LanIngress {
 			// whether the original browser request used HTTP or HTTPS. httpxy
 			// applies these when it builds the upstream request, after xfwd, so unlike
 			// the proxyReq event they also cover requests with an Expect header.
-			headers: {'x-forwarded-proto': originalProtocol},
+			headers: {
+				'x-forwarded-proto': originalProtocol,
+				...(appGateway ? {[lanIngressHeader.name]: lanIngressHeader.value} : {}),
+			},
 			// Leave http-proxy-middleware's own logging off, as the app gateway does. Its
 			// lines include each request's URL, and so any token in the query string.
 			// The error handler below logs failures without it.

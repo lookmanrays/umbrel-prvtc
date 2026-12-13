@@ -17,6 +17,7 @@ import {
 	stripAppGatewayCookies,
 } from '../auth/app-gateway-cookie.ts'
 import {SESSION_DURATION} from '../auth/auth.ts'
+import {lanIngressHeader} from '../server/client-address.ts'
 import readBeforeFailedWrite from '../utilities/read-before-failed-write.ts'
 import {appGatewayErrorPage} from './error-page.ts'
 
@@ -265,7 +266,10 @@ export default class AppGateway {
 			})
 		})
 
-		this.server = http.createServer(app)
+		this.server = http.createServer((request, response) => {
+			this.setRequestOrigin(request)
+			app(request, response)
+		})
 		// Let upstream apps enforce their own upload deadlines, as LAN ingress does.
 		// Keep the separate timeout for receiving request headers.
 		this.server.requestTimeout = 0
@@ -375,13 +379,31 @@ export default class AppGateway {
 		} catch {}
 	}
 
-	private stripCookies(request: http.IncomingMessage) {
+	private setRequestOrigin(request: http.IncomingMessage) {
+		// Plain HTTP arrives through the TCP mux. Only the HTTPS proxy can vouch
+		// for a forwarded scheme; both connections appear to come from loopback.
+		const secure =
+			request.socket.remoteAddress === '127.0.0.1' &&
+			request.headers[lanIngressHeader.name] === lanIngressHeader.value &&
+			request.headers['x-forwarded-proto'] === 'https'
+		delete request.headers[lanIngressHeader.name]
+		request.headers['x-forwarded-proto'] = secure ? 'https' : 'http'
+		if (request.headers.host) request.headers['x-forwarded-host'] = request.headers.host
+		else delete request.headers['x-forwarded-host']
+		return secure
+	}
+
+	private prepareUpstreamHeaders(request: http.IncomingMessage) {
+		if (!this.#config.trustUpstream) {
+			delete request.headers.forwarded
+			request.headers['x-forwarded-for'] = request.socket.remoteAddress
+		}
 		const cookies = stripAppGatewayCookies(request.headers.cookie)
 		if (cookies) request.headers.cookie = cookies
 		else delete request.headers.cookie
 	}
 
-	private async isAuthorized(request: express.Request | http.IncomingMessage) {
+	private async isAuthorized(request: express.Request | http.IncomingMessage, secure = false) {
 		if (!this.#config.auth) return
 		const url = request.url ?? '/'
 		const path = url.slice(0, url.includes('?') ? url.indexOf('?') : url.length)
@@ -390,10 +412,7 @@ export default class AppGateway {
 		const token =
 			'cookies' in request
 				? appGatewayTokenFromRequest(request as express.Request)
-				: appGatewayTokenFromCookieHeader(
-						request.headers.cookie,
-						request.socket.remoteAddress === '127.0.0.1' && request.headers['x-forwarded-proto'] === 'https',
-					)
+				: appGatewayTokenFromCookieHeader(request.headers.cookie, secure)
 		const principal = await this.#umbreld.auth.authenticate(token, 'app-gateway')
 		await this.#umbreld.auth.authorizeApp(principal, this.#config.appId)
 		return principal
@@ -446,12 +465,7 @@ export default class AppGateway {
 		// upstream request, rather than using the proxyReq event. httpxy skips that event
 		// for requests with an Expect header, since Node has already sent their
 		// headers by then.
-		if (!this.#config.trustUpstream) {
-			request.headers['x-forwarded-proto'] = request.protocol
-			if (request.headers.host) request.headers['x-forwarded-host'] = request.headers.host
-			request.headers['x-forwarded-for'] = request.socket.remoteAddress
-		}
-		this.stripCookies(request)
+		this.prepareUpstreamHeaders(request)
 		this.#proxy(request, response, (error) => {
 			if (error) this.sendUpstreamError(response, error)
 			// The proxy declines requests whose URL it can't read a path from
@@ -460,16 +474,17 @@ export default class AppGateway {
 	}
 
 	private async handleUpgrade(request: http.IncomingMessage, socket: net.Socket, head: Buffer) {
+		const secure = this.setRequestOrigin(request)
 		request.url = upstreamRequestTarget(request.url ?? '/')
 		const appAccessRevision = this.#umbreld.auth.appAccessRevision
-		const principal = await this.isAuthorized(request)
+		const principal = await this.isAuthorized(request, secure)
 		// Re-check and register synchronously after asynchronous authentication so
 		// session or app-share revocation cannot race a late app WebSocket into
 		// the upstream proxy.
 		if (principal && !this.#umbreld.auth.registerAppSocket(principal, this.#config.appId, socket, appAccessRevision)) {
 			return
 		}
-		this.stripCookies(request)
+		this.prepareUpstreamHeaders(request)
 		this.#proxy.upgrade(request as express.Request, socket, head)
 	}
 }
