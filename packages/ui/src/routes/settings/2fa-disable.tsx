@@ -6,6 +6,7 @@ import {PinInput} from '@/components/ui/pin-input'
 import {use2fa} from '@/hooks/use-2fa'
 import {useIsPhone} from '@/hooks/use-is-mobile'
 import {useSettingsDialogProps} from '@/routes/settings/_components/shared'
+import {DashboardIdentityLink} from '@/routes/settings/dashboard-identity-link'
 
 // Laid out like the enable dialog: a left-aligned title over its instruction,
 // then the code boxes
@@ -30,6 +31,9 @@ export default function TwoFactorDisableDialog({closeTo}: {closeTo?: string}) {
 					<div className='flex justify-center'>
 						<PinInput label={t('2fa.enter-code')} autoFocus length={6} onCodeCheck={disable} />
 					</div>
+					<div className='px-5'>
+						<DashboardIdentityLink />
+					</div>
 				</DrawerContent>
 			</Drawer>
 		)
@@ -43,6 +47,7 @@ export default function TwoFactorDisableDialog({closeTo}: {closeTo?: string}) {
 					<DialogDescription>{description}</DialogDescription>
 				</DialogHeader>
 				<PinInput label={t('2fa.enter-code')} autoFocus length={6} onCodeCheck={disable} />
+				<DashboardIdentityLink />
 			</DialogContent>
 		</Dialog>
 	)
