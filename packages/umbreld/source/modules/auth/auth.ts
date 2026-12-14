@@ -1165,7 +1165,8 @@ export default class Auth {
 				.filter((candidate) => !activeSessions.includes(candidate))
 				.map((candidate) => candidate.id)
 			const sessions = [...activeSessions, session]
-			await set('sessions', sessions, validUntil === undefined ? undefined : assertCanIssue)
+			const needsCommitGuard = validUntil !== undefined || expectedSessionIssuanceRevision !== undefined
+			await set('sessions', sessions, needsCommitGuard ? assertCanIssue : undefined)
 			this.#sessions = sessions
 			this.#scheduleSessionExpiry(session)
 		})
