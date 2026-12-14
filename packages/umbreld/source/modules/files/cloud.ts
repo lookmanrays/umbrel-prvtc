@@ -420,6 +420,8 @@ export default class CloudManager {
 	readonly rclone: CloudRclone
 	readonly auth: CloudAuth
 	readonly resolveDestination: ResolveDestination
+	private readonly validateDestinationPath: (path: string, userId: string) => Promise<void>
+	private readonly assertDestinationWriteGrant: (path: string, userId: string) => Promise<void>
 	readonly holdDestination?: HoldDestination
 	readonly accountRuntimes = new Map<string, AccountRuntime>()
 	readonly syncRuntimes = new Map<string, SyncRuntime>()
@@ -446,6 +448,8 @@ export default class CloudManager {
 	constructor({
 		umbreld,
 		resolveDestination,
+		validateDestinationPath,
+		assertDestinationWriteGrant,
 		holdDestination,
 		rclone = new CloudRclone({
 			dataDirectory: umbreld.dataDirectory,
@@ -458,6 +462,8 @@ export default class CloudManager {
 	}: {
 		umbreld: Umbreld
 		resolveDestination: ResolveDestination
+		validateDestinationPath: (path: string, userId: string) => Promise<void>
+		assertDestinationWriteGrant: (path: string, userId: string) => Promise<void>
 		holdDestination?: HoldDestination
 		rclone?: CloudRclone
 		auth?: CloudAuth
@@ -468,6 +474,8 @@ export default class CloudManager {
 		this.umbreld = umbreld
 		this.logger = umbreld.logger.createChildLogger('cloud')
 		this.resolveDestination = resolveDestination
+		this.validateDestinationPath = validateDestinationPath
+		this.assertDestinationWriteGrant = assertDestinationWriteGrant
 		this.holdDestination = holdDestination
 		this.rclone = rclone
 		this.auth = auth ?? new CloudAuth({rclone, now})
@@ -950,15 +958,22 @@ export default class CloudManager {
 		destination: DestinationRef
 		mode: CloudSyncMode
 	}) {
-		if (this.removingUsers.has(userId)) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
 		const destinationPath = cloudDestinationPath(destination, userId)
 		const storageKeys = this.storageKeysForDestination(destination, userId)
 		const storageGeneration = this.storageGeneration(storageKeys)
-		if ([...this.pendingDestinations].some((pending) => pathsOverlap(destinationPath, pending))) {
-			throw new Error('[cloud-destination-overlap]')
-		}
-		this.pendingDestinations.add(destinationPath)
-		this.pendingDestinationRefs.set(destinationPath, {destination, userId})
+
+		await this.assertCreateAccount(await this.readStore(), userId, accountId)
+		// Containment can traverse a mounted share. The writer only checks native records.
+		await this.validateDestinationPath(destinationPath, userId)
+		await this.umbreld.store.getWriteLock(async ({get}) => {
+			const store = (await get('files.cloud')) ?? createEmptyCloudStore()
+			await this.assertCreateAccess(store, userId, accountId, destinationPath)
+			if ([...this.pendingDestinations].some((pending) => pathsOverlap(destinationPath, pending))) {
+				throw new Error('[cloud-destination-overlap]')
+			}
+			this.pendingDestinations.add(destinationPath)
+			this.pendingDestinationRefs.set(destinationPath, {destination, userId})
+		})
 		try {
 			await this.resolveDestination(destination, userId, {requireEmpty: true})
 			await this.browse(userId, accountId, remote, 1)
@@ -978,10 +993,8 @@ export default class CloudManager {
 					await this.resolveDestination(destination, userId, {requireEmpty: true})
 				}
 				await this.umbreld.store.getWriteLock(async ({get, set}) => {
-					if (this.removingUsers.has(userId)) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
 					const store = (await get('files.cloud')) ?? createEmptyCloudStore()
-					const account = store.accounts.find(({id, userId: ownerId}) => id === accountId && ownerId === userId)
-					if (!account) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
+					await this.assertCreateAccess(store, userId, accountId, destinationPath)
 					for (const existing of store.syncs) {
 						const existingAccount = accountForSync(store, existing)
 						if (!existingAccount) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
@@ -1009,6 +1022,23 @@ export default class CloudManager {
 		} finally {
 			this.pendingDestinations.delete(destinationPath)
 			this.pendingDestinationRefs.delete(destinationPath)
+		}
+	}
+
+	private async assertCreateAccess(store: CloudStore, userId: string, accountId: string, path: string) {
+		await this.assertCreateAccount(store, userId, accountId)
+		await this.assertDestinationWriteGrant(path, userId)
+		if (this.removingUsers.has(userId)) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
+	}
+
+	private async assertCreateAccount(store: CloudStore, userId: string, accountId: string) {
+		const access = await this.umbreld.user.identity.getAccountAccess(userId)
+		if (
+			access?.status !== 'active' ||
+			this.removingUsers.has(userId) ||
+			!store.accounts.some((account) => account.id === accountId && account.userId === userId)
+		) {
+			throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
 		}
 	}
 
