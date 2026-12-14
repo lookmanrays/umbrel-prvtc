@@ -437,6 +437,7 @@ export default class User {
 		password: string,
 		totpToken: string | undefined,
 		client: string,
+		{requireTotp = false} = {},
 	): Promise<AccountLoginValidation> {
 		const sessionIssuanceRevision = this.#umbreld.auth.sessionIssuanceRevision(userId)
 		const account = userId === OWNER_USER_ID ? await this.get() : await this.getMember(userId)
@@ -446,6 +447,7 @@ export default class User {
 		if (!(await bcrypt.compare(password, account.hashedPassword))) {
 			return {valid: false, reason: 'incorrect-password'}
 		}
+		if (requireTotp && !account.totpUri) return {valid: false, reason: 'missing-totp'}
 		if (account.totpUri) {
 			if (!totpToken) {
 				// Login screens send the password alone first to find out whether a

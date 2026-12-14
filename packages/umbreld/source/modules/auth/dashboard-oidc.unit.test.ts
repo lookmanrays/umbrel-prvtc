@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {getCACertificates, setDefaultCACertificates} from 'node:tls'
 
+import bcrypt from 'bcryptjs'
 import cookieParser from 'cookie-parser'
 import express from 'express'
 import {exportJWK, generateKeyPair, SignJWT} from 'jose'
@@ -15,8 +16,10 @@ import {z} from 'zod'
 
 import type Umbreld from '../../index.ts'
 import createDashboardOidcRouter from '../server/dashboard-oidc.ts'
-import AccountIdentity from '../user/account-identity.ts'
+import User from '../user/user.ts'
+import * as totp from '../utilities/totp.ts'
 import FileStore from '../utilities/file-store.ts'
+import createLogger from '../utilities/logger.ts'
 import {APP_GATEWAY_HTTPS_COOKIE_NAME} from './app-gateway-cookie.ts'
 import Auth, {SESSION_DURATION} from './auth.ts'
 import {BROWSER_SESSION_HTTPS_COOKIE_NAME} from './browser-session-cookie.ts'
@@ -184,16 +187,10 @@ beforeEach(async () => {
 	await writeFile(accountStorePath, JSON.stringify({user, members}))
 	const store: Umbreld['store'] = new FileStore({filePath: accountStorePath})
 	nativeStore = store
-	const identity = new AccountIdentity(store)
-	native = new Auth({
-		dataDirectory: lab,
-		store,
-		user: {
-			identity,
-			exists: async () => true,
-			getMember: async (id: string) => members.find((record) => record.id === id),
-		},
-	} as unknown as Umbreld)
+	const umbrella = {dataDirectory: lab, store} as Umbreld
+	umbrella.logger = createLogger('testing', 'silent')
+	umbrella.user = new User(umbrella)
+	native = umbrella.auth = new Auth(umbrella)
 	await native.start()
 
 	const app = express()
@@ -211,6 +208,7 @@ beforeEach(async () => {
 				clientSecret,
 				redirectUri: callback,
 				algorithm: 'EdDSA',
+				enrollmentSubjects: {'0': 'fixture-owner', [activeMember]: 'fixture-member', Ash: 'fixture-deleted'},
 			}),
 		),
 	)
@@ -239,8 +237,8 @@ function post(path: string, cookie?: string, origin = dashboard) {
 	})
 }
 
-async function begin(name: string) {
-	const response = await post('/start')
+async function begin(name: string, startResponse?: Response) {
+	const response = startResponse ?? (await post('/start'))
 	expect(response.status).toBe(200)
 	const trackingCookie = response.headers.getSetCookie()[0]!
 	expect(trackingCookie).toMatch(/^__Host-.*; Path=\/;.*HttpOnly; Secure; SameSite=Lax/)
@@ -445,3 +443,185 @@ test('a handoff that expires in the native write queue leaves the durable sessio
 		accountId: '0',
 	})
 })
+
+const enrollmentPassword = 'fixture-native-password'
+type BrowserSession = Awaited<ReturnType<Auth['createSession']>>
+
+async function makeUnlinked(accountId: string, enrolled = true) {
+	const hashedPassword = await bcrypt.hash(enrollmentPassword, 4)
+	const uri = totp.generateUri('fixture', 'fixture')
+	const record = {name: 'Unlinked fixture', hashedPassword, ...(enrolled ? {totpUri: uri} : {})}
+	if (accountId === '0') await nativeStore.set('user', record)
+	else {
+		const members = (await nativeStore.get('members')) ?? []
+		await nativeStore.set('members', [
+			...members.filter(({id}) => id !== accountId),
+			{id: accountId, language: 'en', ...record},
+		])
+	}
+	return {password: enrollmentPassword, totpToken: totp.generateToken(uri)}
+}
+
+function linkRequest(
+	path: string,
+	session: BrowserSession,
+	{
+		cookie,
+		proof,
+		origin = dashboard,
+	}: {
+		cookie?: string
+		proof?: {password: string; totpToken?: string}
+		origin?: string
+	} = {},
+) {
+	const cookies = [`${BROWSER_SESSION_HTTPS_COOKIE_NAME}=${session.browserSessionToken}`, cookie]
+		.filter(Boolean)
+		.join('; ')
+	return fetch(dashboard + DASHBOARD_OIDC_PATH + '/link/' + path, {
+		method: path === 'status' ? 'GET' : 'POST',
+		redirect: 'manual',
+		headers: {
+			Origin: origin,
+			'X-Umbrel-OIDC': '1',
+			Authorization: `Bearer ${session.dashboardToken}`,
+			Cookie: cookies,
+			...(proof ? {'Content-Type': 'application/json'} : {}),
+		},
+		body: proof ? JSON.stringify(proof) : undefined,
+	})
+}
+
+async function beginLink(session: BrowserSession, name: string) {
+	return begin(name, await linkRequest('start', session))
+}
+
+test('links the preselected owner and member from their existing browser sessions, then uses ordinary linked sign-in', async () => {
+	for (const [subject, accountId] of [
+		['fixture-owner', '0'],
+		['fixture-member', activeMember],
+	] as const) {
+		const proof = await makeUnlinked(accountId)
+		const session = await native.createSession({accountId})
+		const otherBrowser = await native.createSession({accountId})
+		expect(await (await linkRequest('status', session)).json()).toEqual({enabled: true})
+		selectedSubject = subject
+		const flow = await beginLink(session, `link-${accountId}`)
+		const callback = await flow.finish(flow.cookie)
+		expect(callback.headers.get('location')).toBe('/settings/2fa?identity-link=complete')
+		expect((await post('/complete', flow.cookie)).status).toBe(401)
+		expect((await linkRequest('complete', otherBrowser, {cookie: flow.cookie, proof})).status).toBe(401)
+		expect(
+			(await linkRequest('complete', session, {cookie: flow.cookie, proof, origin: 'https://other.example.test'}))
+				.status,
+		).toBe(403)
+
+		const results = await Promise.all([
+			linkRequest('complete', session, {cookie: flow.cookie, proof}),
+			linkRequest('complete', session, {cookie: flow.cookie, proof}),
+		])
+		expect(results.map(({status}) => status).sort()).toEqual([204, 401])
+		expect(await (await linkRequest('status', session)).json()).toEqual({enabled: false})
+		await expect(
+			native.authenticateDashboardCredentials(session.dashboardToken, session.browserSessionToken),
+		).resolves.toEqual(session.principal)
+
+		const signIn = await begin(`linked-entry-${accountId}`)
+		expect((await signIn.finish(signIn.cookie)).headers.get('location')).toBe('/login/oidc-complete')
+		const entered = await post('/complete', signIn.cookie)
+		expect(entered.status).toBe(200)
+		const browser = entered.headers
+			.getSetCookie()
+			.find((cookie) => cookie.startsWith(BROWSER_SESSION_HTTPS_COOKIE_NAME + '='))!
+		const token = browser.slice(browser.indexOf('=') + 1, browser.indexOf(';'))
+		const {dashboardToken} = z.object({dashboardToken: z.string()}).parse(await entered.json())
+		await expect(native.authenticateDashboardCredentials(dashboardToken, token)).resolves.toMatchObject({accountId})
+	}
+})
+
+test('requires enrolled native TOTP, the preselected signed subject and fresh correct native credentials', async () => {
+	await makeUnlinked('0', false)
+	const session = await native.createSession()
+	expect((await linkRequest('start', session)).status).toBe(401)
+	const proof = await makeUnlinked('0')
+	selectedSubject = 'fixture-member'
+	const mismatch = await beginLink(session, 'signed-other-subject')
+	expect((await mismatch.finish(mismatch.cookie)).headers.get('location')).toBe('/settings/2fa?identity-link=failed')
+	expect((await linkRequest('complete', session, {cookie: mismatch.cookie, proof})).status).toBe(401)
+
+	selectedSubject = 'fixture-owner'
+	const uri = (await nativeStore.get('user.totpUri'))!
+	const wrongCode = ['000000', '111111', '222222'].find((code) => !totp.verify(uri, code))!
+	for (const [name, deniedProof, status] of [
+		['native-missing-factor', {password: proof.password}, 400],
+		['native-incorrect-password', {...proof, password: 'wrong-password'}, 401],
+		['native-incorrect-factor', {...proof, totpToken: wrongCode}, 401],
+	] as const) {
+		const flow = await beginLink(session, name)
+		expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/settings/2fa?identity-link=complete')
+		expect((await linkRequest('complete', session, {cookie: flow.cookie, proof: deniedProof})).status).toBe(status)
+		expect((await linkRequest('complete', session, {cookie: flow.cookie, proof})).status).toBe(401)
+		expect(await nativeStore.get('user.oidcLink')).toBeUndefined()
+	}
+	const fresh = await beginLink(session, 'fresh-link-after-denial')
+	await fresh.finish(fresh.cookie)
+	expect((await linkRequest('complete', session, {cookie: fresh.cookie, proof})).status).toBe(204)
+})
+
+test('a permanently reserved issuer subject cannot be bound to another native ID', async () => {
+	const proof = await makeUnlinked('Ash')
+	const session = await native.createSession({accountId: 'Ash'})
+	selectedSubject = 'fixture-deleted'
+	const flow = await beginLink(session, 'reserved-subject')
+	expect((await flow.finish(flow.cookie)).headers.get('location')).toBe('/settings/2fa?identity-link=complete')
+	const previous = await readFile(nativeStore.filePath)
+	expect((await linkRequest('complete', session, {cookie: flow.cookie, proof})).status).toBe(401)
+	expect(await readFile(nativeStore.filePath)).toEqual(previous)
+})
+
+test.each(['revoked browser', 'changed credentials', 'expired proof'] as const)(
+	'%s while enrollment waits for the account writer prevents the durable link',
+	async (disposition) => {
+		const proof = await makeUnlinked('0')
+		const session = await native.createSession()
+		const flow = await beginLink(session, 'revoked-enrollment')
+		await flow.finish(flow.cookie)
+
+		const previous = await readFile(nativeStore.filePath)
+		const release = deferred()
+		const queued = deferred()
+		const originalLock = nativeStore.getWriteLock.bind(nativeStore)
+		const holdingWriter = originalLock(() => release.promise)
+		const spy = vi.spyOn(nativeStore, 'getWriteLock').mockImplementation((job) => {
+			const result = originalLock(job)
+			queued.resolve()
+			return result
+		})
+		const completion = linkRequest('complete', session, {cookie: flow.cookie, proof})
+		try {
+			await Promise.race([
+				queued.promise,
+				completion.then(() => {
+					throw new Error('Enrollment returned before entering the account write queue')
+				}),
+			])
+			const finishCredentialChange =
+				disposition === 'changed credentials' ? native.beginAccountCredentialChange('0') : undefined
+			const expired =
+				disposition === 'expired proof' ? vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000) : undefined
+			try {
+				if (disposition === 'revoked browser') await native.revokeSession(session.principal.sessionId)
+				release.resolve()
+				expect((await completion).status).toBe(401)
+				expect(await readFile(nativeStore.filePath)).toEqual(previous)
+			} finally {
+				finishCredentialChange?.()
+				expired?.mockRestore()
+			}
+		} finally {
+			release.resolve()
+			await holdingWriter
+			spy.mockRestore()
+		}
+	},
+)

@@ -100,32 +100,48 @@ export default class AccountIdentity {
 		return access?.status === 'active' ? access : undefined
 	}
 
-	async bindVerifiedSubject(accountId: AccountId, subject: OidcSubject): Promise<void> {
+	async bindVerifiedSubject(
+		accountId: AccountId,
+		subject: OidcSubject,
+		guard?: {
+			withSessionLock: (commit: () => Promise<void>) => Promise<void>
+			beforeCommit: () => void
+		},
+	): Promise<void> {
 		const parsed = oidcSubjectSchema.safeParse(subject)
 		if (!parsed.success) throw new Error('Invalid OIDC identity')
 		const key = subjectKey(parsed.data)
 
 		await this.#store.getWriteLock(async ({get, set}) => {
-			const store = await get()
-			const accounts = readAccounts(store)
-			if (!accounts) throw new Error('Invalid account identity state')
+			const commit = async () => {
+				guard?.beforeCommit()
+				const store = await get()
+				const accounts = readAccounts(store)
+				if (!accounts) throw new Error('Invalid account identity state')
 
-			const account = accounts.byId.get(accountId)
-			if (account?.status !== 'active') throw new Error('Account is unavailable for linking')
+				const account = accounts.byId.get(accountId)
+				if (account?.status !== 'active') throw new Error('Account is unavailable for linking')
 
-			const linked = accounts.bySubject.get(key)
-			if (linked?.accountId === accountId) return
-			if (linked || account.oidcSubject) throw new Error('Account identity link conflicts with an existing link')
+				const linked = accounts.bySubject.get(key)
+				if (linked?.accountId === accountId) {
+					guard?.beforeCommit()
+					return
+				}
+				if (linked || account.oidcSubject) throw new Error('Account identity link conflicts with an existing link')
 
-			const oidcLink: AccountLink = {...parsed.data, version: 1, status: 'active'}
-			if (accountId === OWNER_USER_ID) {
-				await set('user.oidcLink', oidcLink)
-			} else {
-				await set(
-					'members',
-					(store.members ?? []).map((member) => (member.id === accountId ? {...member, oidcLink} : member)),
-				)
+				const oidcLink: AccountLink = {...parsed.data, version: 1, status: 'active'}
+				if (accountId === OWNER_USER_ID) {
+					await set('user.oidcLink', oidcLink, guard?.beforeCommit)
+				} else {
+					await set(
+						'members',
+						(store.members ?? []).map((member) => (member.id === accountId ? {...member, oidcLink} : member)),
+						guard?.beforeCommit,
+					)
+				}
 			}
+			if (guard) await guard.withSessionLock(commit)
+			else await commit()
 		})
 	}
 }

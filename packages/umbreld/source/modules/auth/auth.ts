@@ -305,6 +305,61 @@ export default class Auth {
 		return issued
 	}
 
+	async canLinkDashboardIdentity(principal: Principal) {
+		const {accountId} = await this.#validateAccountPrincipal(principal)
+		const account = await this.#umbreld.user.identity.getAccountAccess(accountId)
+		return (
+			account?.status === 'active' &&
+			!account.oidcSubject &&
+			(await this.#umbreld.user.is2faEnabledForAccount(accountId))
+		)
+	}
+
+	async linkDashboardIdentity(
+		principal: Principal,
+		identity: OidcSubject,
+		{
+			password,
+			totpToken,
+			revision,
+			validUntil,
+		}: {
+			password: string
+			totpToken: string
+			revision: number
+			validUntil: number
+		},
+	) {
+		await this.#validateAccountPrincipal(principal)
+		const accountId = principal.accountId
+		const assertCurrent = () => {
+			this.#assertSessionIssuanceRevision(accountId, revision)
+			const session = this.#sessions.find(({id}) => id === principal.sessionId)
+			if (
+				!session ||
+				session.accountId !== accountId ||
+				!this.#isBrowserSession(session) ||
+				!this.#isSessionActive(session) ||
+				validUntil <= Date.now()
+			)
+				throw new SessionIssuanceInvalidatedError()
+		}
+		assertCurrent()
+		const proof = await this.#umbreld.user.validateAccountLogin(
+			accountId,
+			password,
+			totpToken,
+			this.loginId(principal),
+			{requireTotp: true},
+		)
+		if (!proof.valid || proof.sessionIssuanceRevision !== revision) throw new SessionIssuanceInvalidatedError()
+		await this.#umbreld.user.identity.bindVerifiedSubject(accountId, identity, {
+			// AccountIdentity holds the account writer first, as linked sign-in does.
+			withSessionLock: (commit) => this.#store.getWriteLock(commit),
+			beforeCommit: assertCurrent,
+		})
+	}
+
 	#newBrowserSession(
 		accountId: string,
 		now: number,
@@ -1089,14 +1144,16 @@ export default class Auth {
 		return state
 	}
 
+	#assertSessionIssuanceRevision(accountId: string, revision: number) {
+		const state = this.#sessionIssuanceState(accountId)
+		if (state.credentialChanges > 0 || state.revision !== revision) throw new SessionIssuanceInvalidatedError()
+	}
+
 	async #storeNewSession(session: Session, expectedSessionIssuanceRevision?: number, validUntil?: number) {
 		const assertCanIssue = () => {
 			if (validUntil !== undefined && validUntil <= Date.now()) throw new SessionIssuanceInvalidatedError()
 			if (expectedSessionIssuanceRevision !== undefined) {
-				const state = this.#sessionIssuanceState(session.accountId)
-				if (state.credentialChanges > 0 || state.revision !== expectedSessionIssuanceRevision) {
-					throw new SessionIssuanceInvalidatedError()
-				}
+				this.#assertSessionIssuanceRevision(session.accountId, expectedSessionIssuanceRevision)
 			}
 		}
 

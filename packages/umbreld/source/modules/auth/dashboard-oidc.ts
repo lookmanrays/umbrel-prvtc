@@ -6,10 +6,18 @@ import {isAbsolute} from 'node:path'
 import {createLocalJWKSet, jwtVerify} from 'jose'
 import {z} from 'zod'
 
+import {isValidMemberId, OWNER_USER_ID} from '../user/constants.ts'
+
 export const DASHBOARD_OIDC_PATH = '/api/dashboard-oidc'
 export const DASHBOARD_OIDC_CALLBACK = `${DASHBOARD_OIDC_PATH}/callback`
 export const DASHBOARD_OIDC_FLOW_DURATION = 5 * 60_000
 const CLOCK_SKEW = 30
+
+const subjectSchema = z
+	.string()
+	.min(1)
+	.max(255)
+	.regex(/^[\x21-\x7e]+$/)
 
 const configSchema = z
 	.object({
@@ -18,6 +26,12 @@ const configSchema = z
 		clientSecret: z.string().min(1).max(4096),
 		redirectUri: z.string().max(512),
 		algorithm: z.literal('EdDSA'),
+		enrollmentSubjects: z
+			.record(
+				z.string().refine((id) => id === OWNER_USER_ID || isValidMemberId(id)),
+				subjectSchema,
+			)
+			.optional(),
 	})
 	.strict()
 
@@ -37,11 +51,7 @@ const jwksSchema = z.object({
 	keys: z.array(z.object({kid: z.string().min(1)}).passthrough()).max(64),
 })
 const claimsSchema = z.object({
-	sub: z
-		.string()
-		.min(1)
-		.max(255)
-		.regex(/^[\x21-\x7e]+$/),
+	sub: subjectSchema,
 	aud: z.union([z.string(), z.tuple([z.string()])]),
 	azp: z.string(),
 	typ: z.literal('Id'),
@@ -95,7 +105,9 @@ export function createDashboardOidc(input: unknown) {
 	const jwksUrl = new URL('oidc/certs', issuer).href
 	const discoveryUrl = new URL('.well-known/openid-configuration', issuer).href
 
+	const enrollmentSubjects = new Map(Object.entries(config.enrollmentSubjects ?? {}))
 	return {
+		enrollmentSubjectFor: (accountId: string) => enrollmentSubjects.get(accountId),
 		issuer: config.issuer,
 		origin: redirect.origin,
 		begin() {
