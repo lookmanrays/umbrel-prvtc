@@ -420,7 +420,8 @@ export default class CloudManager {
 	readonly rclone: CloudRclone
 	readonly auth: CloudAuth
 	readonly resolveDestination: ResolveDestination
-	private readonly assertDestinationWriteAccess: (path: string, userId: string) => Promise<void>
+	private readonly validateDestinationPath: (path: string, userId: string) => Promise<void>
+	private readonly assertDestinationWriteGrant: (path: string, userId: string) => Promise<void>
 	readonly holdDestination?: HoldDestination
 	readonly accountRuntimes = new Map<string, AccountRuntime>()
 	readonly syncRuntimes = new Map<string, SyncRuntime>()
@@ -447,7 +448,8 @@ export default class CloudManager {
 	constructor({
 		umbreld,
 		resolveDestination,
-		assertDestinationWriteAccess,
+		validateDestinationPath,
+		assertDestinationWriteGrant,
 		holdDestination,
 		rclone = new CloudRclone({
 			dataDirectory: umbreld.dataDirectory,
@@ -460,7 +462,8 @@ export default class CloudManager {
 	}: {
 		umbreld: Umbreld
 		resolveDestination: ResolveDestination
-		assertDestinationWriteAccess: (path: string, userId: string) => Promise<void>
+		validateDestinationPath: (path: string, userId: string) => Promise<void>
+		assertDestinationWriteGrant: (path: string, userId: string) => Promise<void>
 		holdDestination?: HoldDestination
 		rclone?: CloudRclone
 		auth?: CloudAuth
@@ -471,7 +474,8 @@ export default class CloudManager {
 		this.umbreld = umbreld
 		this.logger = umbreld.logger.createChildLogger('cloud')
 		this.resolveDestination = resolveDestination
-		this.assertDestinationWriteAccess = assertDestinationWriteAccess
+		this.validateDestinationPath = validateDestinationPath
+		this.assertDestinationWriteGrant = assertDestinationWriteGrant
 		this.holdDestination = holdDestination
 		this.rclone = rclone
 		this.auth = auth ?? new CloudAuth({rclone, now})
@@ -957,6 +961,10 @@ export default class CloudManager {
 		const destinationPath = cloudDestinationPath(destination, userId)
 		const storageKeys = this.storageKeysForDestination(destination, userId)
 		const storageGeneration = this.storageGeneration(storageKeys)
+
+		await this.assertCreateAccount(await this.readStore(), userId, accountId)
+		// Containment can traverse a mounted share. The writer only checks native records.
+		await this.validateDestinationPath(destinationPath, userId)
 		await this.umbreld.store.getWriteLock(async ({get}) => {
 			const store = (await get('files.cloud')) ?? createEmptyCloudStore()
 			await this.assertCreateAccess(store, userId, accountId, destinationPath)
@@ -1018,6 +1026,12 @@ export default class CloudManager {
 	}
 
 	private async assertCreateAccess(store: CloudStore, userId: string, accountId: string, path: string) {
+		await this.assertCreateAccount(store, userId, accountId)
+		await this.assertDestinationWriteGrant(path, userId)
+		if (this.removingUsers.has(userId)) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
+	}
+
+	private async assertCreateAccount(store: CloudStore, userId: string, accountId: string) {
 		const access = await this.umbreld.user.identity.getAccountAccess(userId)
 		if (
 			access?.status !== 'active' ||
@@ -1026,8 +1040,6 @@ export default class CloudManager {
 		) {
 			throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
 		}
-		await this.assertDestinationWriteAccess(path, userId)
-		if (this.removingUsers.has(userId)) throw new Error(CLOUD_ACCOUNT_NOT_FOUND_ERROR)
 	}
 
 	async pause(userId: string, syncId: string) {

@@ -192,7 +192,8 @@ describe.sequential('CloudManager', () => {
 			umbreld,
 			rclone: rclone as never,
 			resolveDestination,
-			assertDestinationWriteAccess: async () => {},
+			validateDestinationPath: async () => {},
+			assertDestinationWriteGrant: async () => {},
 			now,
 			random,
 		})

@@ -237,8 +237,11 @@ export default class Files {
 			umbreld,
 			resolveDestination: (destination, userId, options) =>
 				this.resolveStorageDestination(destination, userId, options),
-			assertDestinationWriteAccess: async (path, userId) => {
+			validateDestinationPath: async (path, userId) => {
 				await this.virtualToSystemPath(path, userId, 'write', {fresh: true})
+			},
+			assertDestinationWriteGrant: async (path, userId) => {
+				await this.#authorize(path, userId, 'write', {fresh: true})
 			},
 			holdDestination: (destination, userId) => this.holdDirectory(cloudDestinationPath(destination, userId), userId),
 			onActivity: (userId, activity) => this.#umbreld.eventBus.emit('files:cloud-progress', {userId, activity}),
