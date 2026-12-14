@@ -6,6 +6,7 @@ import type {WebSocket} from 'ws'
 import yaml from 'js-yaml'
 
 import type Umbreld from '../../index.ts'
+import FileStore from '../utilities/file-store.ts'
 import temporaryDirectory from '../utilities/temporary-directory.ts'
 
 import Auth, {NATIVE_ACCESS_DURATION, NativeSessionRequiredError, OWNER_ACCOUNT_ID, SESSION_DURATION} from './auth.ts'
@@ -604,6 +605,53 @@ describe('Auth', () => {
 			'Login credentials changed',
 		)
 	})
+
+	test.each(['browser', 'native'] as const)(
+		'rejects a staged %s login when account revocation invalidates its proof',
+		async (kind) => {
+			const accountId = 'Alice'
+			memberIds.add(accountId)
+			const owner = await auth.createSession()
+			const sessionPath = `${dataDirectory}/secrets/auth/sessions.yaml`
+			const {readFile} = await import('node:fs/promises')
+			const previous = await readFile(sessionPath)
+			const issue = (expectedSessionIssuanceRevision: number) =>
+				kind === 'browser'
+					? auth.createSession({accountId, expectedSessionIssuanceRevision})
+					: auth.createNativeSession({accountId, nativeClient, expectedSessionIssuanceRevision})
+
+			let revocation: Promise<number> | undefined
+			const getWriteLock = FileStore.prototype.getWriteLock
+			const lockSpy = vi.spyOn(FileStore.prototype, 'getWriteLock').mockImplementation(function (
+				this: typeof FileStore.prototype,
+				job,
+			) {
+				if (this.filePath !== sessionPath) return getWriteLock.call(this, job)
+				return getWriteLock.call(this, (methods) =>
+					job({
+						...methods,
+						set: (property, value, beforeCommit) =>
+							methods.set(property, value, () => {
+								lockSpy.mockRestore()
+								revocation = auth.revokeAllForAccount(accountId)
+								beforeCommit?.()
+							}),
+					}),
+				)
+			})
+
+			try {
+				await expect(issue(auth.sessionIssuanceRevision(accountId))).rejects.toThrow('Login credentials changed')
+				await expect(revocation).resolves.toBe(0)
+			} finally {
+				lockSpy.mockRestore()
+			}
+
+			await expect(readFile(sessionPath)).resolves.toEqual(previous)
+			await expect(auth.validatePrincipal(owner.principal)).resolves.toEqual(owner.principal)
+			await expect(issue(auth.sessionIssuanceRevision(accountId))).resolves.toMatchObject({principal: {accountId}})
+		},
+	)
 
 	test('extends the session without rotating any credentials', async () => {
 		vi.useFakeTimers()
