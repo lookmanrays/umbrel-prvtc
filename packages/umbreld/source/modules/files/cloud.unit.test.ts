@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type Umbreld from '../../index.ts'
+import AccountIdentity from '../user/account-identity.ts'
 import FileStore from '../utilities/file-store.ts'
 import createLogger from '../utilities/logger.ts'
 
@@ -129,7 +130,12 @@ describe.sequential('CloudManager', () => {
 		}: FakeRcloneOptions = {},
 	) => {
 		const store = new FileStore<any>({filePath: `${directory}/umbrel.yaml`})
-		await store.overwrite({files: {cloud: initial}, notifications: []})
+		await store.overwrite({
+			user: {name: 'Owner', hashedPassword: 'fixture'},
+			members: [{id: MEMBER_ID, name: MEMBER_ID, hashedPassword: 'fixture'}],
+			files: {cloud: initial},
+			notifications: [],
+		})
 		const notifications = {
 			add: vi.fn(async () => true),
 			clear: vi.fn(async () => true),
@@ -180,12 +186,13 @@ describe.sequential('CloudManager', () => {
 			notifications,
 			eventBus,
 			logger: createLogger('cloud-test', 'silent'),
-			user: {listDeletedMemberIds: vi.fn(async () => deletedUserIds)},
+			user: {identity: new AccountIdentity(store), listDeletedMemberIds: vi.fn(async () => deletedUserIds)},
 		} as unknown as Umbreld
 		manager = new CloudManager({
 			umbreld,
 			rclone: rclone as never,
 			resolveDestination,
+			assertDestinationWriteAccess: async () => {},
 			now,
 			random,
 		})
@@ -1117,7 +1124,7 @@ describe.sequential('CloudManager', () => {
 				mode: 'auto',
 			})
 		const failedCreation = create()
-		expect(fixture.manager.getDestinationPaths()).toEqual([destination.path])
+		await vi.waitFor(() => expect(fixture.manager.getDestinationPaths()).toEqual([destination.path]))
 		rejectValidation(new Error('validation failed'))
 		await expect(failedCreation).rejects.toThrow('validation failed')
 		expect(fixture.manager.getDestinationPaths()).toEqual([])
@@ -1127,7 +1134,7 @@ describe.sequential('CloudManager', () => {
 			rejectValidation = reject
 		})
 		const successfulCreation = create()
-		expect(fixture.manager.getDestinationPaths()).toEqual([destination.path])
+		await vi.waitFor(() => expect(fixture.manager.getDestinationPaths()).toEqual([destination.path]))
 		resolveValidation(`/resolved${destination.path}`)
 		const created = await successfulCreation
 		expect(fixture.manager.getDestinationPaths()).toEqual([destination.path])

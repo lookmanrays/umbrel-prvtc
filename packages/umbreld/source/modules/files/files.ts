@@ -237,6 +237,9 @@ export default class Files {
 			umbreld,
 			resolveDestination: (destination, userId, options) =>
 				this.resolveStorageDestination(destination, userId, options),
+			assertDestinationWriteAccess: async (path, userId) => {
+				await this.virtualToSystemPath(path, userId, 'write', {fresh: true})
+			},
 			holdDestination: (destination, userId) => this.holdDirectory(cloudDestinationPath(destination, userId), userId),
 			onActivity: (userId, activity) => this.#umbreld.eventBus.emit('files:cloud-progress', {userId, activity}),
 		})
@@ -2399,8 +2402,13 @@ export default class Files {
 	// The path it returns is still only a name. Whoever can write to a folder
 	// on the way can make it lead elsewhere before it is used, so a request
 	// reads and writes through holdDirectory() and holdEntry() instead.
-	async virtualToSystemPath(virtualPath: string, userId: string, access: SharedPathAccess = 'read') {
-		const reach = await this.#authorize(virtualPath, userId, access)
+	async virtualToSystemPath(
+		virtualPath: string,
+		userId: string,
+		access: SharedPathAccess = 'read',
+		options?: {fresh?: boolean},
+	) {
+		const reach = await this.#authorize(virtualPath, userId, access, options)
 		// A base directory that is not there has nothing in it to lead anywhere
 		await using root = await this.#holdRoot(reach).catch((error) => {
 			if (reach.root !== reach.base || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -2448,7 +2456,7 @@ export default class Files {
 	// system path and `root`, the top of what the user may reach there: their
 	// own base directory, or the folder the owner shared with them. `base` is
 	// the base directory that root is in, the owner's where it is a share.
-	async #authorize(virtualPath: string, userId: string, access: SharedPathAccess) {
+	async #authorize(virtualPath: string, userId: string, access: SharedPathAccess, options?: {fresh?: boolean}) {
 		virtualPath = normalizePath(virtualPath)
 		const systemPath = this.virtualToSystemPathUnsafe(virtualPath)
 
@@ -2460,7 +2468,7 @@ export default class Files {
 
 		// Not their path: members may access paths the owner shared with them,
 		// contained to the shared folder
-		const decision = await this.memberShares.authorize(virtualPath, userId, access)
+		const decision = await this.memberShares.authorize(virtualPath, userId, access, options)
 		if (decision.access === 'deny') throw new Error(`[forbidden] '${virtualPath}'`)
 		const base = this.#physicalBaseOf(decision.root)
 		return {virtualPath, systemPath, base, root: this.virtualToSystemPathUnsafe(decision.root)}

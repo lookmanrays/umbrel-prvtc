@@ -167,11 +167,15 @@ export default class MemberShares {
 	// when nothing grants access. Prefix matching is done on the normalized
 	// virtual path so traversal can't widen a grant, and the caller enforces
 	// physical containment against the returned share's root.
-	async shareGrantFor(virtualPath: string, userId: string): Promise<MemberShare | undefined> {
+	async shareGrantFor(
+		virtualPath: string,
+		userId: string,
+		{fresh = false}: {fresh?: boolean} = {},
+	): Promise<MemberShare | undefined> {
 		if (userId === OWNER_USER_ID) return undefined
 		// Normalizing via the pure resolver's rules: resolve traversal then trim
 		const path = this.#umbreld.files.normalizeVirtualPath(virtualPath)
-		const shares = await this.listForUser(userId)
+		const shares = fresh ? await this.#listForUser(userId) : await this.listForUser(userId)
 		const matching = shares.filter((share) => path === share.path || path.startsWith(`${share.path}/`))
 		if (matching.length === 0) return undefined
 		return matching.sort((a, b) => b.path.length - a.path.length)[0]
@@ -184,12 +188,17 @@ export default class MemberShares {
 		)
 	}
 
-	async authorize(virtualPath: string, userId: string, operation: SharedPathAccess): Promise<SharedPathDecision> {
+	async authorize(
+		virtualPath: string,
+		userId: string,
+		operation: SharedPathAccess,
+		options?: {fresh?: boolean},
+	): Promise<SharedPathDecision> {
 		if (userId === OWNER_USER_ID) return {access: 'deny'}
 		const path = this.#umbreld.files.normalizeVirtualPath(virtualPath)
 		const decision = this.#grants
 			? await this.#grants.authorize(userId, path, operation)
-			: await this.shareGrantFor(path, userId).then(
+			: await this.shareGrantFor(path, userId, options).then(
 					(share): SharedPathDecision => (share ? {access: 'write', root: share.path} : {access: 'deny'}),
 				)
 		if (decision.access === 'deny' || (operation === 'write' && decision.access !== 'write')) return {access: 'deny'}
