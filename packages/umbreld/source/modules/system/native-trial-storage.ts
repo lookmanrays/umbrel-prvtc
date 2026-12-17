@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import type {BigIntStats} from 'node:fs'
 import {access, lstat, open, stat, unlink} from 'node:fs/promises'
 import path from 'node:path'
 
@@ -10,6 +11,67 @@ const rugixData = '/run/rugix/mounts/data'
 const osState = '/data/umbrel-os'
 const stateProfile = rugixData + '/state/default'
 const persistedOsState = stateProfile + '/persist/data/umbrel-os'
+export const NATIVE_DATA_DIRECTORY = '/home/umbrel/umbrel'
+
+async function readNativeDataMount(recovery = false) {
+	const {stdout} = await $`findmnt -rn --mountpoint ${rugixData} --output FSTYPE,OPTIONS`
+	const [type, options] = stdout.split(/\s+/)
+	const expectedType = recovery ? type === 'tmpfs' : type === 'ext4' || type === 'zfs'
+	if (stdout.includes('\n') || !expectedType || !options?.split(',').includes('rw')) {
+		throw new Error(
+			recovery
+				? 'Unable to verify the RAM-backed recovery data mount'
+				: 'The Rugix data mount is not writable persistent storage',
+		)
+	}
+	return stat(rugixData, {bigint: true})
+}
+
+function assertNativeDirectoryBind(
+	effective: string,
+	actual: BigIntStats | undefined,
+	expected: BigIntStats | undefined,
+	device: bigint,
+) {
+	if (
+		!actual?.isDirectory() ||
+		!expected?.isDirectory() ||
+		actual.dev !== device ||
+		actual.dev !== expected.dev ||
+		actual.ino !== expected.ino
+	) {
+		throw new Error(`The data directory at ${effective} is not bound to the expected persistent state`)
+	}
+}
+
+async function nativeEntry(filename: string) {
+	try {
+		return await lstat(filename, {bigint: true})
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+	}
+}
+
+// Prove the parent before treating an absent installation as clean on either view.
+// This also proves the lineage of an adjacent displaced installation.
+export async function inspectNativeInstallationBacking() {
+	const marker = await nativeEntry(`${rugixData}/.rugix/data-mount-error.log`)
+	if (marker && !marker.isFile()) throw new Error('Unexpected Rugix mount failure marker')
+	const mount = await readNativeDataMount(Boolean(marker))
+	const effectiveParent = path.dirname(NATIVE_DATA_DIRECTORY)
+	const persistedParent = `${persistedOsState}/home/umbrel`
+	assertNativeDirectoryBind(
+		effectiveParent,
+		await nativeEntry(effectiveParent),
+		await nativeEntry(persistedParent),
+		mount.dev,
+	)
+
+	const actual = await nativeEntry(NATIVE_DATA_DIRECTORY)
+	const expected = await nativeEntry(`${persistedParent}/umbrel`)
+	if (actual || expected) assertNativeDirectoryBind(NATIVE_DATA_DIRECTORY, actual, expected, mount.dev)
+	return marker ? ('data-recovery' as const) : ('persistent' as const)
+}
 
 // Rugix can keep a real data bind even when it had to use an in-memory root overlay.
 async function hasOverlayFallback() {
@@ -40,30 +102,18 @@ export async function checkNativeTrialStorage(umbreld: Umbreld) {
 		return 'data-recovery' as const
 	}
 
-	const {stdout} = await $`findmnt -rn --mountpoint ${rugixData} --output FSTYPE,OPTIONS`
-	const [type, options] = stdout.split(/\s+/)
-	if (stdout.includes('\n') || (type !== 'ext4' && type !== 'zfs') || !options?.split(',').includes('rw')) {
-		throw new Error('The Rugix data mount is not writable persistent storage')
-	}
+	const mount = await readNativeDataMount()
 
 	if (!(await lstat(osState)).isDirectory()) {
 		throw new Error('The native OS trial requires the native persistent state layout')
 	}
 
-	const mount = await stat(rugixData, {bigint: true})
 	for (const [effective, persisted] of [
 		[umbreld.dataDirectory, persistedOsState + '/home/umbrel/umbrel'],
 		['/var/lib/docker', persistedOsState + '/var/lib/docker'],
 	]) {
 		const [actual, expected] = await Promise.all([stat(effective, {bigint: true}), stat(persisted, {bigint: true})])
-		if (
-			!actual.isDirectory() ||
-			actual.dev !== mount.dev ||
-			actual.dev !== expected.dev ||
-			actual.ino !== expected.ino
-		) {
-			throw new Error(`The data directory at ${effective} is not bound to the expected persistent state`)
-		}
+		assertNativeDirectoryBind(effective, actual, expected, mount.dev)
 	}
 
 	const {stdout: dockerOptions} = await $`findmnt -rn --target /var/lib/docker --output OPTIONS`

@@ -41,7 +41,14 @@ RESET_FLAG=/run/umbrel-ssh-reset
 rm -rf "$RUNTIME_DIRECTORY"
 
 # Check the same native state as daemon startup before projecting credentials.
-/usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts "${UMBREL_YAML%/*}"
+if /usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts "${UMBREL_YAML%/*}" --ssh; then
+    :
+else
+    if [[ $? -eq 2 ]]; then
+        exit 1
+    fi
+    exit 255
+fi
 
 hashed_password=""
 has_setting=false

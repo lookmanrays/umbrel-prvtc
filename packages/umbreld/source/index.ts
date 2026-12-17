@@ -261,7 +261,7 @@ export default class Umbreld {
 	}
 
 	async start() {
-		await assertCleanWholeInstallState(this.dataDirectory)
+		const installationBacking = await assertCleanWholeInstallState(this.dataDirectory, true)
 
 		this.logger.log(`☂️  Starting Umbrel v${this.version}`)
 		this.logger.log()
@@ -282,8 +282,10 @@ export default class Umbreld {
 		const nativeTrial = nativeBoot && knownGroups && boot.activeGroup !== boot.defaultGroup
 
 		// A failed status query on installed Rugix cannot admit ordinary startup writers.
-		const needsStorageCheck = nativeTrial || (nativeBoot ? !knownGroups : !legacyBoot && (await hasRugixInstallation()))
-		const storage = needsStorageCheck ? await checkNativeTrialStorage(this) : undefined
+		const needsStorageCheck =
+			installationBacking !== 'data-recovery' &&
+			(nativeTrial || (nativeBoot ? !knownGroups : !legacyBoot && (await hasRugixInstallation())))
+		const storage = needsStorageCheck ? await checkNativeTrialStorage(this) : installationBacking
 
 		// Give Rugix's RAM-backed state more room if the data mount failed at boot (non-blocking)
 		enlargeRunInRecoveryMode(this)
