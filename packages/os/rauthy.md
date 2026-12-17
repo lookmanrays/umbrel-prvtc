@@ -2,9 +2,8 @@
 
 The OS build packages the unmodified Rauthy 0.38.3 executable from the
 digest-pinned upstream OCI image. The build verifies the target ELF's SHA-256.
-Rauthy runs directly under systemd with a dedicated system user. The static unit
-has no boot activation hook. It provides loopback HTTPS for an approved ingress
-and limits network access to loopback.
+Rauthy runs directly under systemd with a dedicated system user. It provides
+loopback HTTPS for an approved ingress and limits network access to loopback.
 
 The normal service consumes these existing paths in Rugix's persistent Umbrel
 data tree, also visible under `/data/umbrel-os/rauthy`:
@@ -69,6 +68,24 @@ of token values. Use the native `bootstrap purge` with the same paths after
 handoff. Purging the export leaves the API credentials valid until expiry or
 explicit provider revocation. Enroll the operator's factor and rotate the
 first password using the normal private Rauthy interfaces.
+
+## Restart an approved Dashboard binding
+
+The existing root-owned Dashboard binding at
+`/data/umbrel-os/rauthy-dashboard/dashboard-oidc.json` opts the installation
+into managed startup. Keep its parent directory private with mode `0700` and
+the binding private with mode `0600`. Store both without extended ACLs. The
+binding's canonical issuer must match the configured HTTPS host on port 8443
+and WebAuthn origin. Use the same private ingress and browser trust as before.
+
+On ordinary Umbrel startup, the packaged pre-start command checks installation
+admission, reestablishes the exact issuer's loopback hostname mapping, and
+queues the ordinary Rauthy service. It supplies the existing OIDC configuration
+and optional `probe-ca.crt` to the Dashboard without waiting for the provider.
+The linked sign-in flow checks HTTPS discovery and tokens when used. Native
+sign-in stays available while Rauthy starts or if it is unavailable. An
+explicit Dashboard OIDC or Node CA environment setting takes precedence.
+Provisioning is a separate operator action.
 
 ## Paired backup and isolated restore
 
