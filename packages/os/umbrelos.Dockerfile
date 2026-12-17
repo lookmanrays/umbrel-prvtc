@@ -509,10 +509,11 @@ RUN cp -a /home/linuxbrew/.linuxbrew /opt/linuxbrew && \
     mv /home/linuxbrew /home/linuxbrew.build-only && \
     /opt/linuxbrew/bin/watchman -v
 
-# Only Watchman runs in the OS, so drop Homebrew itself, along with the install
-# receipts and SBOMs it writes with the time each package was poured.
+# Only Watchman runs in the OS, so drop Homebrew itself, static archives, and
+# the install receipts and SBOMs written when the bottles were poured.
 RUN rm -rf /opt/linuxbrew/Homebrew /opt/linuxbrew/bin/brew && \
-    find /opt/linuxbrew/Cellar -mindepth 3 -maxdepth 3 \( -name INSTALL_RECEIPT.json -o -name sbom.spdx.json \) -delete
+    find /opt/linuxbrew/Cellar -mindepth 3 -maxdepth 3 \( -name INSTALL_RECEIPT.json -o -name sbom.spdx.json \) -delete && \
+    find /opt/linuxbrew -type f -name '*.a' -delete
 
 
 #########################################################################
