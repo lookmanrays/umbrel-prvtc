@@ -41,13 +41,15 @@ RESET_FLAG=/run/umbrel-ssh-reset
 rm -rf "$RUNTIME_DIRECTORY"
 
 # Check the same native state as daemon startup before projecting credentials.
-if /usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts "${UMBREL_YAML%/*}" --ssh; then
+native_recovery=false
+if /usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts credentials; then
     :
 else
-    if [[ $? -eq 2 ]]; then
-        exit 1
-    fi
-    exit 255
+    case $? in
+        2) exit 1 ;;
+        3) native_recovery=true ;;
+        *) exit 255 ;;
+    esac
 fi
 
 hashed_password=""
@@ -67,8 +69,10 @@ if [[ -f "$RESET_FLAG" ]]; then
     # couldn't set that.
     echo "umbrel:umbrel" | chpasswd || true
     # The reset keeps the owner's keys, where umbrel.yaml can still say what they are
-    authorized_keys=$(yq eval '.settings.ssh.authorizedKeys[]' "$UMBREL_YAML" 2> /dev/null || true)
-elif [[ -f "$UMBREL_YAML" ]]; then
+    if [[ "$native_recovery" == false ]]; then
+        authorized_keys=$(yq eval '.settings.ssh.authorizedKeys[]' "$UMBREL_YAML" 2> /dev/null || true)
+    fi
+elif [[ "$native_recovery" == false && -f "$UMBREL_YAML" ]]; then
     # Read once, so that everything below comes from one version of the file
     # however umbreld changes it in the meantime
     settings=$(< "$UMBREL_YAML")

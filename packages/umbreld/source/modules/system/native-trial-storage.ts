@@ -11,6 +11,7 @@ const rugixData = '/run/rugix/mounts/data'
 const osState = '/data/umbrel-os'
 const stateProfile = rugixData + '/state/default'
 const persistedOsState = stateProfile + '/persist/data/umbrel-os'
+const dockerData = '/var/lib/docker'
 export const NATIVE_DATA_DIRECTORY = '/home/umbrel/umbrel'
 
 async function readNativeDataMount(recovery = false) {
@@ -52,9 +53,16 @@ async function nativeEntry(filename: string) {
 	}
 }
 
+async function assertWritableDockerBind() {
+	const {stdout: options} = await $`findmnt -rn --target ${dockerData} --output OPTIONS`
+	if (options.includes('\n') || !options.split(',').includes('rw')) {
+		throw new Error('The Docker data bind is read-only')
+	}
+}
+
 // Prove the parent before treating an absent installation as clean on either view.
 // This also proves the lineage of an adjacent displaced installation.
-export async function inspectNativeInstallationBacking() {
+export async function inspectNativeInstallationBacking(checkDocker = false) {
 	const marker = await nativeEntry(`${rugixData}/.rugix/data-mount-error.log`)
 	if (marker && !marker.isFile()) throw new Error('Unexpected Rugix mount failure marker')
 	const mount = await readNativeDataMount(Boolean(marker))
@@ -70,6 +78,15 @@ export async function inspectNativeInstallationBacking() {
 	const actual = await nativeEntry(NATIVE_DATA_DIRECTORY)
 	const expected = await nativeEntry(`${persistedParent}/umbrel`)
 	if (actual || expected) assertNativeDirectoryBind(NATIVE_DATA_DIRECTORY, actual, expected, mount.dev)
+	if (checkDocker) {
+		assertNativeDirectoryBind(
+			dockerData,
+			await nativeEntry(dockerData),
+			await nativeEntry(persistedOsState + dockerData),
+			mount.dev,
+		)
+		await assertWritableDockerBind()
+	}
 	return marker ? ('data-recovery' as const) : ('persistent' as const)
 }
 
@@ -110,16 +127,13 @@ export async function checkNativeTrialStorage(umbreld: Umbreld) {
 
 	for (const [effective, persisted] of [
 		[umbreld.dataDirectory, persistedOsState + '/home/umbrel/umbrel'],
-		['/var/lib/docker', persistedOsState + '/var/lib/docker'],
+		[dockerData, persistedOsState + dockerData],
 	]) {
 		const [actual, expected] = await Promise.all([stat(effective, {bigint: true}), stat(persisted, {bigint: true})])
 		assertNativeDirectoryBind(effective, actual, expected, mount.dev)
 	}
 
-	const {stdout: dockerOptions} = await $`findmnt -rn --target /var/lib/docker --output OPTIONS`
-	if (dockerOptions.includes('\n') || !dockerOptions.split(',').includes('rw')) {
-		throw new Error('The Docker data bind is read-only')
-	}
+	await assertWritableDockerBind()
 
 	// Check the effective bind, including write errors that a mount listing cannot see.
 	const probePath = path.join(umbreld.dataDirectory, `.umbrel-os-trial-${randomUUID()}`)

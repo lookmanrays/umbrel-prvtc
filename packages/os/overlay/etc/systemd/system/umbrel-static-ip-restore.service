@@ -1,8 +1,10 @@
 [Unit]
 Description=Restore static IP settings before starting NetworkManager
+After=local-fs.target
 Before=NetworkManager.service
 
 [Service]
+ExecCondition=/usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts service
 ExecStart=bash /opt/umbrel-static-ip-restore/umbrel-static-ip-restore
 Type=oneshot
 

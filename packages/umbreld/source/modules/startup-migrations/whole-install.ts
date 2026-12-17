@@ -29,7 +29,9 @@ async function optionalEntry(filename: string) {
 	}
 }
 
-export async function assertCleanWholeInstallState(dataDirectory: string, allowRecoveryDiagnostics = false) {
+type StartupConsumer = 'service' | 'diagnostics' | 'credentials' | 'docker'
+
+export async function assertCleanWholeInstallState(dataDirectory: string, consumer: StartupConsumer = 'service') {
 	if (!wholeInstallActivationDeferred) return
 
 	const markers = [
@@ -41,7 +43,7 @@ export async function assertCleanWholeInstallState(dataDirectory: string, allowR
 	let pending: string | undefined
 	let backing: Awaited<ReturnType<typeof inspectNativeInstallationBacking>> | undefined
 	try {
-		if (dataDirectory === NATIVE_DATA_DIRECTORY) backing = await inspectNativeInstallationBacking()
+		if (dataDirectory === NATIVE_DATA_DIRECTORY) backing = await inspectNativeInstallationBacking(consumer === 'docker')
 		// A fresh install can lack the data directory. Its parent must be observable,
 		// and a symlink or another unexpected entry cannot stand in for the live tree.
 		const parent = await lstat(path.dirname(dataDirectory))
@@ -62,20 +64,25 @@ export async function assertCleanWholeInstallState(dataDirectory: string, allowR
 			`[whole-install-pending] Found ${pending}. R2 holds startup and preserves existing installation data.`,
 		)
 	}
-	if (backing === 'data-recovery' && !allowRecoveryDiagnostics) {
-		throw new Error('[whole-install-state-unverified] SSH is held while native storage is in recovery.')
+	if (backing === 'data-recovery' && consumer === 'service') {
+		throw new Error('[whole-install-state-unverified] Ordinary startup is held while native storage is in recovery.')
 	}
 	return backing
 }
 
 if (import.meta.main) {
-	const sshCheck = process.argv[3] === '--ssh'
+	const consumer = process.argv[2]
 	try {
-		await assertCleanWholeInstallState(process.argv[2], !sshCheck)
+		if (consumer !== 'service' && consumer !== 'diagnostics' && consumer !== 'credentials' && consumer !== 'docker') {
+			throw new Error('Unknown startup consumer')
+		}
+		const backing = await assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, consumer)
+		// Credential callers distinguish verified RAM from the ordinary persistent settings path.
+		if (consumer === 'credentials' && backing === 'data-recovery') process.exitCode = 3
 	} catch (error) {
 		console.error((error as Error).message)
 		// An expected systemd ExecCondition refusal skips the start without restart.
-		// The SSH caller uses 2 for a deliberate refusal, distinct from a Node startup fault.
-		process.exitCode = sshCheck ? 2 : 1
+		// Credential callers distinguish a deliberate refusal from a Node startup fault.
+		process.exitCode = 2
 	}
 }

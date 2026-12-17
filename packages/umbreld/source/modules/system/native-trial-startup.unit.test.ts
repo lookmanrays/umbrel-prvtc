@@ -80,8 +80,8 @@ const stateProfile = rugixData + '/state/default'
 const persistedOsState = stateProfile + '/persist/data/umbrel-os'
 const rootOverlay = {stdout: `overlay rw,upperdir=${stateProfile}/overlay/b,lowerdir=/run/rugix/mounts/system`}
 function mountOptions(options: string) {
-	findMount.mockReset().mockImplementation(async (command: TemplateStringsArray, target?: string) => ({
-		stdout: target === rugixData ? options : command.join('').includes('/var/lib/docker') ? 'rw' : rootOverlay.stdout,
+	findMount.mockReset().mockImplementation(async (_command: TemplateStringsArray, target?: string) => ({
+		stdout: target === rugixData ? options : target === '/var/lib/docker' ? 'rw' : rootOverlay.stdout,
 	}))
 }
 let mountedDirectory: Awaited<ReturnType<NonNullable<typeof realStat.fn>>>
@@ -202,6 +202,8 @@ function nativeInstallation(group: string) {
 	nativeEntries.set(retainedParent, directory)
 	nativeEntries.set(NATIVE_DATA_DIRECTORY, installation)
 	nativeEntries.set(retainedInstallation, installation)
+	nativeEntries.set('/var/lib/docker', directory)
+	nativeEntries.set(`${persistedOsState}/var/lib/docker`, directory)
 	for (const marker of [
 		mountFailure,
 		displacedInstallPath(NATIVE_DATA_DIRECTORY),
@@ -256,16 +258,42 @@ test('admits a committed native start without a trial write probe when both live
 	expect(commitOsPartition).not.toHaveBeenCalled()
 })
 
-test('allows only daemon diagnostics on the marked and verified native RAM backing', async () => {
+test('limits verified RAM startup to diagnostics and independent credentials', async () => {
 	const directory = nativeInstallation('b')
 	nativeEntries.set(mountFailure, Object.assign(Object.create(directory), {isFile: () => true}))
 	mountOptions('tmpfs rw,relatime')
 
-	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY)).rejects.toThrow('SSH is held')
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY)).rejects.toThrow('Ordinary startup is held')
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'credentials')).resolves.toBe('data-recovery')
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'docker')).resolves.toBe('data-recovery')
 	await expect(umbreld.start()).resolves.toBeUndefined()
 	expect(umbreld.server.start).toHaveBeenCalledOnce()
 	expect(umbreld.migration.start).not.toHaveBeenCalled()
 	expect(umbreld.apps.start).not.toHaveBeenCalled()
+})
+
+test.each(['service', 'diagnostics', 'credentials', 'docker'] as const)(
+	'holds the %s consumer when the live install has pending state',
+	async (consumer) => {
+		const directory = nativeInstallation('b')
+		await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, consumer)).resolves.toBe('persistent')
+		nativeEntries.set(`${NATIVE_DATA_DIRECTORY}/import`, directory)
+		await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, consumer)).rejects.toThrow(
+			'[whole-install-pending]',
+		)
+	},
+)
+
+test('rejects Docker startup on a mismatched effective Docker directory during RAM recovery', async () => {
+	const directory = nativeInstallation('b')
+	nativeEntries.set(mountFailure, Object.assign(Object.create(directory), {isFile: () => true}))
+	nativeEntries.set('/var/lib/docker', Object.assign(Object.create(directory), {ino: directory.ino + 2n}))
+	mountOptions('tmpfs rw,relatime')
+
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'docker')).rejects.toMatchObject({
+		cause: {message: 'The data directory at /var/lib/docker is not bound to the expected persistent state'},
+	})
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'diagnostics')).resolves.toBe('data-recovery')
 })
 
 test('starts the recovery dashboard supervisor without ordinary data writers', async () => {

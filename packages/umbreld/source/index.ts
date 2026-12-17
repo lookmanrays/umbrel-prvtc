@@ -261,7 +261,7 @@ export default class Umbreld {
 	}
 
 	async start() {
-		const installationBacking = await assertCleanWholeInstallState(this.dataDirectory, true)
+		const installationBacking = await assertCleanWholeInstallState(this.dataDirectory, 'diagnostics')
 
 		this.logger.log(`☂️  Starting Umbrel v${this.version}`)
 		this.logger.log()
