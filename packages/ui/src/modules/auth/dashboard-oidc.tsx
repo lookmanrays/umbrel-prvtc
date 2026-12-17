@@ -75,9 +75,16 @@ export function DashboardOidcButton({disabled, outcome}: {disabled: boolean; out
 	}
 
 	return (
-		<div className='mt-3 flex flex-col items-center gap-2'>
-			<Button type='button' disabled={disabled || pending} onClick={() => void start()}>
-				{t('login.identity-provider', {defaultValue: 'Sign in with identity provider'})}
+		<div className='my-2 flex w-full max-w-[352px] flex-col items-center gap-2 px-4'>
+			<Button
+				type='button'
+				variant='primary'
+				size='lg'
+				className='w-full'
+				disabled={disabled || pending}
+				onClick={() => void start()}
+			>
+				{t('login.sign-in-with-rauthy')}
 			</Button>
 			{(outcomeMessage || showGenericFailure) && (
 				<p role='status' className='text-center text-13'>
