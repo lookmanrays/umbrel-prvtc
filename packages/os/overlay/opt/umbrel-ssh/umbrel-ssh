@@ -40,6 +40,9 @@ RESET_FLAG=/run/umbrel-ssh-reset
 # Start from nothing, so that SSH stays off unless everything below succeeds
 rm -rf "$RUNTIME_DIRECTORY"
 
+# Check the same native state as daemon startup before projecting credentials.
+/usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts "${UMBREL_YAML%/*}"
+
 hashed_password=""
 has_setting=false
 enabled=false

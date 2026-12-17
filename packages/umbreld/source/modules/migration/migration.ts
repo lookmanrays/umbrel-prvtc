@@ -16,6 +16,11 @@ import type {ProgressStatus} from '../apps/schema.ts'
 import {reboot} from '../system/system.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
+import {
+	PREPARED_INSTALL_DIRECTORY,
+	requireWholeInstallActivation,
+	WHOLE_INSTALL_STAGING_DIRECTORY,
+} from '../startup-migrations/whole-install.ts'
 
 let migrationStatus: ProgressStatus = {
 	running: false,
@@ -188,11 +193,12 @@ export async function runPreMigrationChecks(
 
 // Safely migrate data from an external Umbrel install to the current one
 export async function migrateData(currentInstall: string, externalUmbrelInstall: string, umbreld: Umbreld) {
+	requireWholeInstallActivation()
 	setSystemStatus('migrating')
 	updateMigrationStatus({running: false, progress: 0, description: '', error: false})
 
-	const temporaryData = `${currentInstall}/.temporary-migration`
-	const finalData = `${currentInstall}/import`
+	const temporaryData = path.join(currentInstall, WHOLE_INSTALL_STAGING_DIRECTORY)
+	const finalData = path.join(currentInstall, PREPARED_INSTALL_DIRECTORY)
 
 	// Start migration
 	updateMigrationStatus({running: true, description: 'Copying data'})

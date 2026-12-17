@@ -7,6 +7,8 @@ import fse from 'fs-extra'
 
 import {OWNER_ACCOUNT_ID} from '../auth/auth.ts'
 import type {Context} from '../server/trpc/context.ts'
+import {requireWholeInstallActivation} from '../startup-migrations/whole-install.ts'
+import {migrateData} from './migration.ts'
 import routes from './routes.ts'
 
 const {checkDiskSpace, listDrives, readDmi, readNamespace, runCommand} = vi.hoisted(() => ({
@@ -27,6 +29,10 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
 	readFile: readDmi,
 	readlink: readNamespace,
 }))
+vi.mock('../startup-migrations/whole-install.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../startup-migrations/whole-install.ts')>()),
+	requireWholeInstallActivation: vi.fn(),
+}))
 
 let fixture: string
 let currentInstall: string
@@ -34,6 +40,10 @@ let stagedFile: string
 const externalVersionFile = 'version: 2.0.0\n'
 
 beforeEach(async () => {
+	// Exercise eligibility checks for the deferred Migration Assistant implementation.
+	vi.mocked(requireWholeInstallActivation).mockReset()
+	listDrives.mockReset()
+	checkDiskSpace.mockReset()
 	readNamespace.mockReset().mockImplementation(async (name: string) => {
 		return name === '/proc/self/ns/pid' ? 'pid:[4026531836]' : 'mnt:[4026531841]'
 	})
@@ -75,6 +85,25 @@ function ownerCaller() {
 		dangerouslyBypassAuthentication: false,
 	} as unknown as Context)
 }
+
+test('R2 refuses Migration Assistant before discovering or changing external media', async () => {
+	const policy = await vi.importActual<typeof import('../startup-migrations/whole-install.ts')>(
+		'../startup-migrations/whole-install.ts',
+	)
+	vi.mocked(requireWholeInstallActivation).mockImplementation(policy.requireWholeInstallActivation)
+	const owner = ownerCaller()
+
+	await expect(owner.canMigrate()).rejects.toThrow('[whole-install-deferred]')
+	await expect(owner.migrate()).rejects.toThrow('[whole-install-deferred]')
+	await expect(migrateData(currentInstall, 'unused', {} as Parameters<typeof migrateData>[2])).rejects.toThrow(
+		'[whole-install-deferred]',
+	)
+
+	expect(listDrives).not.toHaveBeenCalled()
+	expect(runCommand).not.toHaveBeenCalled()
+	expect(checkDiskSpace).not.toHaveBeenCalled()
+	await expect(fse.readFile(stagedFile, 'utf8')).resolves.toBe('restore data')
+})
 
 test('preserves the staging file when the owner checks migration eligibility', async () => {
 	checkDiskSpace.mockResolvedValue({free: 2 * 1024 ** 3})

@@ -5,6 +5,7 @@ import fse from 'fs-extra'
 import packageJson from '../package.json' with {type: 'json'}
 
 import {UMBREL_APP_STORE_REPO, BACKUP_RESTORE_FIRST_START_FLAG} from './constants.ts'
+import {assertCleanWholeInstallState} from './modules/startup-migrations/whole-install.ts'
 import createLogger, {type LogLevel} from './modules/utilities/logger.ts'
 import FileStore from './modules/utilities/file-store.ts'
 import Migration from './modules/startup-migrations/index.ts'
@@ -260,6 +261,8 @@ export default class Umbreld {
 	}
 
 	async start() {
+		await assertCleanWholeInstallState(this.dataDirectory)
+
 		this.logger.log(`☂️  Starting Umbrel v${this.version}`)
 		this.logger.log()
 		this.logger.log(`dataDirectory: ${this.dataDirectory}`)

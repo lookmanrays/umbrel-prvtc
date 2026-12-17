@@ -9,6 +9,7 @@ import {BACKUP_RESTORE_FIRST_START_FLAG} from '../../constants.ts'
 import type Umbreld from '../../index.ts'
 import {OWNER_ACCOUNT_ID} from '../auth/auth.ts'
 import type {Context} from '../server/trpc/context.ts'
+import {requireWholeInstallActivation} from '../startup-migrations/whole-install.ts'
 import Backups from './backups.ts'
 import routes from './routes.ts'
 
@@ -23,6 +24,10 @@ vi.mock('../system/system.ts', () => ({getSystemDiskUsage, reboot}))
 vi.mock('../system/routes.ts', () => ({setSystemStatus}))
 vi.mock('../utilities/copy-with-progress.ts', () => ({copyWithProgress}))
 vi.mock('execa', async (importOriginal) => ({...(await importOriginal<typeof import('execa')>()), execa: runCommand}))
+vi.mock('../startup-migrations/whole-install.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../startup-migrations/whole-install.ts')>()),
+	requireWholeInstallActivation: vi.fn(),
+}))
 
 const repositoryId = 'repository'
 const startTime = '2026-01-02T03:04:05Z'
@@ -53,6 +58,8 @@ function deferred<T = void>() {
 let fixture: string
 
 beforeEach(async () => {
+	// Keep exercising the deferred restore implementation for its future release.
+	vi.mocked(requireWholeInstallActivation).mockReset()
 	fixture = await mkdtemp(path.join(tmpdir(), 'umbrel-restore-selection-'))
 	vi.stubEnv('UMBRELD_RESTORE_SKIP_REBOOT', 'true')
 	getSystemDiskUsage.mockReset().mockResolvedValue({available: 10 * 1024 ** 3})
@@ -110,6 +117,41 @@ function createRestoreFixture() {
 
 	return {caller, list, repository, unmountAll, emit, stop, validatePrincipal}
 }
+
+test.each([false, true])(
+	'R2 refuses whole restore and preserves mounted backup browsing (onboarding: %s)',
+	async (onboarding) => {
+		const policy = await vi.importActual<typeof import('../startup-migrations/whole-install.ts')>(
+			'../startup-migrations/whole-install.ts',
+		)
+		vi.mocked(requireWholeInstallActivation).mockImplementation(policy.requireWholeInstallActivation)
+		const {caller, repository, unmountAll, emit, stop} = createRestoreFixture()
+		const browse = await caller().mountBackup({backupId: backupId(older)})
+		const browseFile = path.join(fixture, 'Backups', browse, 'Home', 'fixture.txt')
+		const scratch = path.join(fixture, '.temporary-migration', 'sentinel')
+		await fse.outputFile(scratch, 'existing staging')
+		const client = caller(onboarding)
+		const before = await client.restoreStatus()
+		repository.mockClear()
+		runCommand.mockClear()
+
+		await expect(client.restoreBackup({backupId: backupId(first)})).rejects.toThrow('[whole-install-deferred]')
+
+		await expect(client.restoreStatus()).resolves.toEqual(before)
+		await expect(fse.readFile(scratch, 'utf8')).resolves.toBe('existing staging')
+		await expect(fse.readFile(browseFile, 'utf8')).resolves.toBe(older.id)
+		await expect(fse.pathExists(path.join(fixture, 'import'))).resolves.toBe(false)
+		expect(repository).not.toHaveBeenCalled()
+		expect(getSystemDiskUsage).not.toHaveBeenCalled()
+		expect(setSystemStatus).not.toHaveBeenCalled()
+		expect(emit).not.toHaveBeenCalled()
+		expect(unmountAll).not.toHaveBeenCalled()
+		expect(runCommand).not.toHaveBeenCalled()
+		expect(copyWithProgress).not.toHaveBeenCalled()
+		expect(stop).not.toHaveBeenCalled()
+		expect(reboot).not.toHaveBeenCalled()
+	},
+)
 
 test.each([
 	{label: 'owner', onboarding: false, snapshot: first},

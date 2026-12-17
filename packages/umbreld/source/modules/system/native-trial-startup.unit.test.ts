@@ -1,4 +1,4 @@
-import {mkdtemp, readdir, rm} from 'node:fs/promises'
+import {mkdtemp, readlink, readdir, rm, symlink, writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -7,8 +7,10 @@ import {AbortError} from 'p-retry'
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
 
 import Umbreld from '../../index.ts'
+import {BACKUP_RESTORE_FIRST_START_FLAG} from '../../constants.ts'
 import appEnvironment from '../apps/legacy-compat/app-environment.ts'
 import {readRugixBoot} from '../update/rugix.ts'
+import {assertCleanWholeInstallState, displacedInstallPath} from '../startup-migrations/whole-install.ts'
 import {commitOsPartition, reboot} from './system.ts'
 
 const {findMount, overlayMarker, statPath, stateDirectory, realStat, rugixMarker} = vi.hoisted(() => ({
@@ -142,6 +144,36 @@ test.each(['ext4', 'zfs'])('commits after required %s startup and removes the pr
 	expect(vi.mocked(commitOsPartition).mock.calls).toEqual([[umbreld]])
 	expect(findMount).toHaveBeenCalledTimes(6)
 	expect(await readdir(dataDirectory)).toEqual([])
+})
+
+test.each(['import', '.temporary-migration', BACKUP_RESTORE_FIRST_START_FLAG, 'displaced'])(
+	'holds startup and preserves a dangling %s entry before any writer runs',
+	async (name) => {
+		const marker = name === 'displaced' ? displacedInstallPath(dataDirectory) : path.join(dataDirectory, name)
+		try {
+			await symlink('unavailable-target', marker)
+			await expect(umbreld.start()).rejects.toThrow('[whole-install-pending]')
+			expect(readRugixBoot).not.toHaveBeenCalled()
+			expect(umbreld.migration.start).not.toHaveBeenCalled()
+			expect(umbreld.auth.start).not.toHaveBeenCalled()
+			expect(umbreld.lanIngress.start).not.toHaveBeenCalled()
+			await expect(readlink(marker)).resolves.toBe('unavailable-target')
+		} finally {
+			await rm(marker, {force: true})
+		}
+	},
+)
+
+test('holds startup if the live installation directory has an unexpected shape', async () => {
+	await rm(dataDirectory, {recursive: true})
+	await writeFile(dataDirectory, 'unexpected')
+
+	await expect(umbreld.start()).rejects.toThrow('[whole-install-state-unverified]')
+	expect(umbreld.auth.start).not.toHaveBeenCalled()
+})
+
+test('allows an absent data directory under an observable parent for clean installation', async () => {
+	await expect(assertCleanWholeInstallState(path.join(dataDirectory, 'new-installation'))).resolves.toBeUndefined()
 })
 
 test('starts the recovery dashboard supervisor without ordinary data writers', async () => {

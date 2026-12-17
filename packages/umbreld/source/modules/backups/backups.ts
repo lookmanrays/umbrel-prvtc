@@ -13,6 +13,11 @@ import prettyBytes from 'pretty-bytes'
 import randomToken from '../../modules/utilities/random-token.ts'
 import {copyWithProgress} from '../utilities/copy-with-progress.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
+import {
+	PREPARED_INSTALL_DIRECTORY,
+	requireWholeInstallActivation,
+	WHOLE_INSTALL_STAGING_DIRECTORY,
+} from '../startup-migrations/whole-install.ts'
 
 // TODO: These should be refactored into proper umbreld modules
 import {getSystemDiskUsage} from '../system/system.ts'
@@ -450,6 +455,7 @@ export default class Backups {
 
 	// Restore a backup
 	async restoreBackup(backupId: string) {
+		requireWholeInstallActivation()
 		if (this.restoreStatus.running) throw new Error('[in-progress] Restore already in progress')
 		let success = false
 
@@ -476,8 +482,8 @@ export default class Backups {
 
 		this.logger.log(`Restoring backup ${backupId}`)
 		setSystemStatus('restoring')
-		const temporaryData = `${this.#umbreld.dataDirectory}/.temporary-migration`
-		const finalData = `${this.#umbreld.dataDirectory}/import`
+		const temporaryData = nodePath.join(this.#umbreld.dataDirectory, WHOLE_INSTALL_STAGING_DIRECTORY)
+		const finalData = nodePath.join(this.#umbreld.dataDirectory, PREPARED_INSTALL_DIRECTORY)
 
 		// Set restore status to running and emit operation status event
 		this.restoreStatus = {
@@ -901,7 +907,7 @@ export default class Backups {
 		ignoreFileContents.push('kopia')
 
 		// Ignore temporary migration directory
-		ignoreFileContents.push('.temporary-migration')
+		ignoreFileContents.push(WHOLE_INSTALL_STAGING_DIRECTORY)
 		// App data-root moves copy into a sibling staging directory before an
 		// atomic rename. Never snapshot that incomplete copy.
 		ignoreFileContents.push('app-data/*/.data-moving-*')
