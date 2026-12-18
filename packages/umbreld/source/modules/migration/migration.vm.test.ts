@@ -217,7 +217,11 @@ sed --in-place 's/^version: .*/version: 99.0.0/' /mnt/old-umbrel/umbrel/umbrel.y
 	})
 
 	test('can migrate from the drive', async () => {
+		const stagedFile = `${dataDirectory}/.temporary-migration/staged-file`
+		// Put a file in staging to check that the eligibility query leaves it intact.
+		await umbreld.vm.sshAsRoot(`mkdir -p '${dataDirectory}/.temporary-migration' && echo staged > '${stagedFile}'`)
 		await expect(umbreld.client.migration.canMigrate.query()).resolves.toBe(true)
+		expect((await umbreld.vm.sshAsRoot(`cat '${stagedFile}'`)).trim()).toBe('staged')
 		// Checking is not migrating
 		await expect(umbreld.client.migration.migrationStatus.query()).resolves.toMatchObject({running: false})
 		const listing = await umbreld.client.files.list.query({path: '/Home'})

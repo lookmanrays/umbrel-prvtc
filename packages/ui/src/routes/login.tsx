@@ -226,6 +226,7 @@ export default function Login({oidcOutcome}: {oidcOutcome?: DashboardOidcOutcome
 					    show the Umbrel logo instead, like the multi-user picker.
 					    A phone on its side has room for the form only with a smaller one */}
 					<UmbrelLogo className='mb-4 w-32 shrink-0 low:mb-0 low:w-20' />
+					<DashboardOidcButton disabled={loginIsPending} outcome={oidcOutcome} />
 					<LoginForm
 						account={account}
 						password={password}
@@ -234,7 +235,6 @@ export default function Login({oidcOutcome}: {oidcOutcome?: DashboardOidcOutcome
 						isPending={loginIsPending}
 						onSubmit={handleSubmitPassword}
 					/>
-					<DashboardOidcButton disabled={loginIsPending} outcome={oidcOutcome} />
 				</div>
 				{confirmDialog}
 			</>
@@ -326,6 +326,7 @@ export default function Login({oidcOutcome}: {oidcOutcome?: DashboardOidcOutcome
 					</AnimatePresence>
 				</div>
 
+				<DashboardOidcButton disabled={loginIsPending} outcome={oidcOutcome} />
 				<AnimatePresence initial={false}>
 					{chosen && account && (
 						<motion.div
@@ -349,7 +350,6 @@ export default function Login({oidcOutcome}: {oidcOutcome?: DashboardOidcOutcome
 						</motion.div>
 					)}
 				</AnimatePresence>
-				<DashboardOidcButton disabled={loginIsPending} outcome={oidcOutcome} />
 			</div>
 			{confirmDialog}
 		</>

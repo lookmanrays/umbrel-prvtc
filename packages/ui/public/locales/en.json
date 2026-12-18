@@ -1679,6 +1679,7 @@
   "login.identity-provider-unavailable": "The identity provider is unavailable. Try again later.",
   "login.password-label": "Password",
   "login.password.submit": "Log in",
+  "login.sign-in-with-rauthy": "Sign in with Rauthy",
   "login.subtitle": "Enter your Umbrel password to log in",
   "login.title": "Welcome back",
   "logout": "Log out",

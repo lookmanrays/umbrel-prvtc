@@ -13,6 +13,11 @@ import prettyBytes from 'pretty-bytes'
 import randomToken from '../../modules/utilities/random-token.ts'
 import {copyWithProgress} from '../utilities/copy-with-progress.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
+import {
+	PREPARED_INSTALL_DIRECTORY,
+	requireWholeInstallActivation,
+	WHOLE_INSTALL_STAGING_DIRECTORY,
+} from '../startup-migrations/whole-install.ts'
 
 // TODO: These should be refactored into proper umbreld modules
 import {getSystemDiskUsage} from '../system/system.ts'
@@ -28,6 +33,36 @@ type Backup = {
 	id: string
 	time: number
 	size: number
+}
+
+type SnapshotSource = {
+	host: string
+	userName: string
+	path: string
+}
+
+type KopiaSnapshot = {
+	id: string
+	startTime: string
+	stats: {totalSize: number}
+	source?: SnapshotSource
+	rootEntry?: {type?: string; obj?: string}
+}
+
+type SelectedBackup = Backup & {
+	repositoryId: string
+	snapshotId: string
+	startTime: string
+	source: SnapshotSource
+	rootObjectId: string
+}
+
+function summarizeBackup(repositoryId: string, snapshot: KopiaSnapshot): Backup {
+	return {
+		id: `${repositoryId}:${snapshot.id}`,
+		time: new Date(snapshot.startTime).getTime(),
+		size: Number(snapshot.stats.totalSize),
+	}
 }
 
 type BackupProgress = {
@@ -420,20 +455,35 @@ export default class Backups {
 
 	// Restore a backup
 	async restoreBackup(backupId: string) {
+		requireWholeInstallActivation()
 		if (this.restoreStatus.running) throw new Error('[in-progress] Restore already in progress')
 		let success = false
 
 		// Check we have enough free space to restore the backup
-		const backup = await this.getBackup(backupId)
+		const backup = await this.#getSelectedBackup(backupId)
 		const diskUsage = await getSystemDiskUsage(this.#umbreld)
 		const buffer = 1024 * 1024 * 1024 * 5 // 5GB
 		const neededSpace = backup.size + buffer
 		if (diskUsage.available < neededSpace) throw new Error('[not-enough-space] Not enough free space to restore backup')
 
+		// Confirm the selection before taking ownership of restore state and cleanup.
+		const confirmed = await this.#getSelectedBackup(backupId)
+		if (this.restoreStatus.running) throw new Error('[in-progress] Restore already in progress')
+		if (
+			backup.rootObjectId !== confirmed.rootObjectId ||
+			backup.source.host !== confirmed.source.host ||
+			backup.source.userName !== confirmed.source.userName ||
+			backup.source.path !== confirmed.source.path ||
+			backup.startTime !== confirmed.startTime ||
+			backup.size !== confirmed.size
+		) {
+			throw new Error('[backup-selection-changed] Backup selection changed. Select the backup again to restore it')
+		}
+
 		this.logger.log(`Restoring backup ${backupId}`)
 		setSystemStatus('restoring')
-		const temporaryData = `${this.#umbreld.dataDirectory}/.temporary-migration`
-		const finalData = `${this.#umbreld.dataDirectory}/import`
+		const temporaryData = nodePath.join(this.#umbreld.dataDirectory, WHOLE_INSTALL_STAGING_DIRECTORY)
+		const finalData = nodePath.join(this.#umbreld.dataDirectory, PREPARED_INSTALL_DIRECTORY)
 
 		// Set restore status to running and emit operation status event
 		this.restoreStatus = {
@@ -448,7 +498,7 @@ export default class Backups {
 
 		try {
 			// If mount fails, finally will emit failure state that UI can handle in the restore cover
-			const backupDirectoryName = await this.mountBackup(backupId)
+			const backupDirectoryName = await this.#mountSelectedBackup(confirmed)
 			const internalBackupMountpoint = nodePath.join(this.internalMountPath, backupDirectoryName)
 
 			// Copy over data dir from previous install to temp dir while preserving permissions.
@@ -857,7 +907,7 @@ export default class Backups {
 		ignoreFileContents.push('kopia')
 
 		// Ignore temporary migration directory
-		ignoreFileContents.push('.temporary-migration')
+		ignoreFileContents.push(WHOLE_INSTALL_STAGING_DIRECTORY)
 		// App data-root moves copy into a sibling staging directory before an
 		// atomic rename. Never snapshot that incomplete copy.
 		ignoreFileContents.push('app-data/*/.data-moving-*')
@@ -941,29 +991,18 @@ export default class Backups {
 		await fse.move(temporaryIgnoreFilePath, ignoreFilePath, {overwrite: true})
 	}
 
-	// List backups
-	async listBackups(repositoryId: string) {
+	async #listSnapshots(repositoryId: string): Promise<KopiaSnapshot[]> {
 		const repository = await this.getRepository(repositoryId)
 		this.logger.log(`Listing backups for ${repository.path}`)
 
-		// Dump all snapshots in JSON format
 		const snapshots = await this.repository(repository.id, ['snapshot', 'list', '--json'])
+		return JSON.parse(snapshots.stdout)
+	}
 
-		// Parse the JSON output
-		const snapshotsParsed = JSON.parse(snapshots.stdout)
-
-		// Create typed backup object from snapshot output with composite IDs
-		const backups: Backup[] = []
-		for (const snapshot of snapshotsParsed) {
-			backups.push({
-				id: `${repositoryId}:${snapshot.id}`,
-				time: new Date(snapshot.startTime).getTime(),
-				size: Number(snapshot.stats.totalSize),
-			})
-		}
-
-		// Sort by time ascending
-		return backups.sort((a, b) => a.time - b.time)
+	// List backups
+	async listBackups(repositoryId: string) {
+		const snapshots = await this.#listSnapshots(repositoryId)
+		return snapshots.map((snapshot) => summarizeBackup(repositoryId, snapshot)).sort((a, b) => a.time - b.time)
 	}
 
 	// List all backups
@@ -991,13 +1030,31 @@ export default class Backups {
 		return {repositoryId, snapshotId}
 	}
 
-	// Get a specific backup by id
-	async getBackup(backupId: string) {
-		const {repositoryId} = this.parseBackupId(backupId)
-		const backups = await this.listBackups(repositoryId)
-		const backup = backups.find((backup) => backup.id === backupId)
-		if (!backup) throw new Error(`[not-found] Backup ${backupId} not found`)
-		return backup
+	async #getSelectedBackup(backupId: string): Promise<SelectedBackup> {
+		const {repositoryId, snapshotId} = this.parseBackupId(backupId)
+		const snapshots = await this.#listSnapshots(repositoryId)
+		const matches = snapshots.filter((snapshot) => snapshot.id === snapshotId)
+		if (!snapshotId || backupId !== `${repositoryId}:${snapshotId}` || matches.length === 0) {
+			throw new Error(`[not-found] Backup ${backupId} not found`)
+		}
+		if (matches.length > 1) throw new Error(`[backup-selection-ambiguous] Backup ${backupId} has multiple manifests`)
+
+		const [snapshot] = matches
+		const {source, rootEntry, startTime} = snapshot
+		const backup = summarizeBackup(repositoryId, snapshot)
+		if (
+			rootEntry?.type !== 'd' ||
+			typeof rootEntry.obj !== 'string' ||
+			!rootEntry.obj.trim() ||
+			!source ||
+			![source.host, source.userName, source.path].every((field) => typeof field === 'string' && field.trim()) ||
+			!Number.isFinite(backup.time) ||
+			!Number.isFinite(backup.size) ||
+			backup.size < 0
+		) {
+			throw new Error(`[backup-selection-invalid] Backup ${backupId} is missing usable snapshot metadata`)
+		}
+		return {...backup, repositoryId, snapshotId, startTime, source, rootObjectId: rootEntry.obj}
 	}
 
 	// List the files in a backup
@@ -1010,16 +1067,14 @@ export default class Backups {
 
 	// Mount backup
 	async mountBackup(backupId: string) {
-		const {repositoryId, snapshotId} = this.parseBackupId(backupId)
+		return this.#mountSelectedBackup(await this.#getSelectedBackup(backupId))
+	}
 
-		// Get the backup time for directory naming
-		const backup = await this.getBackup(backupId)
-		if (!backup) throw new Error(`Backup ${backupId} not found`)
-
+	async #mountSelectedBackup({id: backupId, repositoryId, snapshotId, time}: SelectedBackup) {
 		this.logger.log(`Mounting backup ${backupId}`)
 
 		this.logger.verbose(`Setting up internal mount`)
-		const directoryName = new Date(backup.time).toISOString()
+		const directoryName = new Date(time).toISOString()
 		const internalMountpoint = nodePath.join(this.internalMountPath, directoryName)
 		await fse.mkdir(internalMountpoint, {recursive: true})
 		let mountProcessExitCode = null

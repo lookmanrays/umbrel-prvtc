@@ -8,6 +8,7 @@ import type Umbreld from '../../index.ts'
 
 import {detectDevice, commitOsPartition} from '../system/system.ts'
 import {findExternalUmbrelInstall, runPreMigrationChecks, migrateData} from '../migration/migration.ts'
+import {displacedInstallPath, PREPARED_INSTALL_DIRECTORY, wholeInstallActivationDeferred} from './whole-install.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -60,6 +61,7 @@ class Migration {
 
 	// One off migration for legacy custom Linux install users
 	async migrateLegacyLinuxData() {
+		if (wholeInstallActivationDeferred) return
 		const {deviceId} = await detectDevice()
 
 		// Only run this on unknown devices AKA not a Home or a Pi
@@ -88,13 +90,14 @@ class Migration {
 	}
 
 	async activateImportedDataDirectory() {
-		const importData = `${this.umbreld.dataDirectory}/import`
+		if (wholeInstallActivationDeferred) return
+		const importData = `${this.umbreld.dataDirectory}/${PREPARED_INSTALL_DIRECTORY}`
 		// The import lives inside the data directory it replaces, so it's first moved alongside it.
 		// This is fine to do on Umbrel Home because all of /home is on the large data partition.
 		// On Rasperry Pi the data partition is small on the SD card and only the data dir on the
 		// large external USB storage. We don't currently support data import on Pi so it's ok for now
 		// but we'll need to handle this if we want to support it in the future.
-		const temporaryData = `${this.umbreld.dataDirectory}-import-temp`
+		const temporaryData = displacedInstallPath(this.umbreld.dataDirectory)
 		if (await fse.exists(importData)) {
 			this.logger.log('Found Umbrel data to import, activating...')
 			await fse.move(importData, temporaryData, {overwrite: true})

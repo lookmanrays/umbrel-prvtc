@@ -91,6 +91,19 @@ enable_ssh() {
   fi
 }
 
+apply_recovery_reset() {
+  if /usr/local/bin/node /opt/umbreld/source/modules/startup-migrations/whole-install.ts credentials; then
+    reset_umbrel_password
+    enable_ssh
+  elif [[ $? -eq 3 ]]; then
+    # Verified RAM recovery uses the explicit physical reset for this boot.
+    # SSH applies the initial password without reading or writing installation YAML.
+    touch "${SSH_RESET_FLAG}" || return
+    systemctl reset-failed ssh.service
+    systemctl restart ssh.service
+  fi
+}
+
 # Function to handle power button presses
 handle_press() {
   # Append the current timestamp to the state file
@@ -103,7 +116,7 @@ handle_press() {
   last_timestamp=$(echo "${last_timestamps}" | tail -n 1)
   total_allowed_duration=$((LISTEN_TIME * RECOVERY_SEQUENCE_COUNT))
   if [[ "${num_entries}" -ge "${RECOVERY_SEQUENCE_COUNT}" ]] && [[ $((last_timestamp - first_timestamp)) -lt "${total_allowed_duration}" ]]; then
-    echo "Power button pressed! Recovery sequence detected. Initiating factory reset."
+    echo "Power button pressed! Recovery sequence detected."
     # This flag indicates that a password reset has been initiated so the previous button presses
     # don't also initiate a reset
     touch "${PASSWORD_RESET_FLAG}"
@@ -111,8 +124,7 @@ handle_press() {
     # that they don't write to umbrel.yaml over each other.
     (
       flock 9
-      reset_umbrel_password
-      enable_ssh
+      apply_recovery_reset
     ) 9> "${RESET_LOCK}"
 
     # Remove the password reset flag after all previous button press event handlers have died

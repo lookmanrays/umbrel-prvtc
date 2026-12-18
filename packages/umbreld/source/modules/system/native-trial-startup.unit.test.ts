@@ -1,4 +1,5 @@
-import {mkdtemp, readdir, rm} from 'node:fs/promises'
+import type {BigIntStats} from 'node:fs'
+import {mkdtemp, readlink, readdir, rm, symlink, writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -7,17 +8,21 @@ import {AbortError} from 'p-retry'
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
 
 import Umbreld from '../../index.ts'
+import {BACKUP_RESTORE_FIRST_START_FLAG} from '../../constants.ts'
 import appEnvironment from '../apps/legacy-compat/app-environment.ts'
 import {readRugixBoot} from '../update/rugix.ts'
+import {assertCleanWholeInstallState, displacedInstallPath} from '../startup-migrations/whole-install.ts'
+import {NATIVE_DATA_DIRECTORY} from './native-trial-storage.ts'
 import {commitOsPartition, reboot} from './system.ts'
 
-const {findMount, overlayMarker, statPath, stateDirectory, realStat, rugixMarker} = vi.hoisted(() => ({
+const {findMount, overlayMarker, statPath, stateDirectory, realStat, rugixMarker, nativeEntries} = vi.hoisted(() => ({
 	findMount: vi.fn(),
 	rugixMarker: vi.fn(),
 	overlayMarker: vi.fn(),
 	statPath: vi.fn(),
 	stateDirectory: vi.fn(),
 	realStat: {fn: undefined as typeof import('node:fs/promises').stat | undefined},
+	nativeEntries: new Map<string, BigIntStats | undefined>(),
 }))
 vi.mock('drivelist', () => ({list: vi.fn(async () => [])}))
 vi.mock('node-pty', () => ({spawn: vi.fn()}))
@@ -36,7 +41,15 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 			return fs.access(name)
 		},
 		stat: (...args: Parameters<typeof fs.stat>) => statPath(...args),
-		lstat: (name: string) => (name === '/data/umbrel-os' ? stateDirectory() : fs.lstat(name)),
+		lstat: (name: string, options?: Parameters<typeof fs.lstat>[1]) => {
+			if (name === '/data/umbrel-os') return stateDirectory()
+			if (nativeEntries.has(name)) {
+				const entry = nativeEntries.get(name)
+				if (entry) return Promise.resolve(entry)
+				return Promise.reject(Object.assign(new Error('Missing fixture entry'), {code: 'ENOENT'}))
+			}
+			return fs.lstat(name, options)
+		},
 	}
 })
 vi.mock('../apps/legacy-compat/app-environment.ts', () => ({default: vi.fn()}))
@@ -67,8 +80,8 @@ const stateProfile = rugixData + '/state/default'
 const persistedOsState = stateProfile + '/persist/data/umbrel-os'
 const rootOverlay = {stdout: `overlay rw,upperdir=${stateProfile}/overlay/b,lowerdir=/run/rugix/mounts/system`}
 function mountOptions(options: string) {
-	findMount.mockReset().mockImplementation(async (command: TemplateStringsArray, target?: string) => ({
-		stdout: target === rugixData ? options : command.join('').includes('/var/lib/docker') ? 'rw' : rootOverlay.stdout,
+	findMount.mockReset().mockImplementation(async (_command: TemplateStringsArray, target?: string) => ({
+		stdout: target === rugixData ? options : target === '/var/lib/docker' ? 'rw' : rootOverlay.stdout,
 	}))
 }
 let mountedDirectory: Awaited<ReturnType<NonNullable<typeof realStat.fn>>>
@@ -77,6 +90,7 @@ let umbreld: Umbreld
 
 beforeEach(async () => {
 	vi.clearAllMocks()
+	nativeEntries.clear()
 	dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'umbrel-native-trial-'))
 	mountedDirectory = await realStat.fn!(dataDirectory, {bigint: true})
 	umbreld = new Umbreld({dataDirectory, logLevel: 'silent'})
@@ -142,6 +156,144 @@ test.each(['ext4', 'zfs'])('commits after required %s startup and removes the pr
 	expect(vi.mocked(commitOsPartition).mock.calls).toEqual([[umbreld]])
 	expect(findMount).toHaveBeenCalledTimes(6)
 	expect(await readdir(dataDirectory)).toEqual([])
+})
+
+test.each(['import', '.temporary-migration', BACKUP_RESTORE_FIRST_START_FLAG, 'displaced'])(
+	'holds startup and preserves a dangling %s entry before any writer runs',
+	async (name) => {
+		const marker = name === 'displaced' ? displacedInstallPath(dataDirectory) : path.join(dataDirectory, name)
+		try {
+			await symlink('unavailable-target', marker)
+			await expect(umbreld.start()).rejects.toThrow('[whole-install-pending]')
+			expect(readRugixBoot).not.toHaveBeenCalled()
+			expect(umbreld.migration.start).not.toHaveBeenCalled()
+			expect(umbreld.auth.start).not.toHaveBeenCalled()
+			expect(umbreld.lanIngress.start).not.toHaveBeenCalled()
+			await expect(readlink(marker)).resolves.toBe('unavailable-target')
+		} finally {
+			await rm(marker, {force: true})
+		}
+	},
+)
+
+test('holds startup if the live installation directory has an unexpected shape', async () => {
+	await rm(dataDirectory, {recursive: true})
+	await writeFile(dataDirectory, 'unexpected')
+
+	await expect(umbreld.start()).rejects.toThrow('[whole-install-state-unverified]')
+	expect(umbreld.auth.start).not.toHaveBeenCalled()
+})
+
+test('allows an absent data directory under an observable parent for clean installation', async () => {
+	await expect(assertCleanWholeInstallState(path.join(dataDirectory, 'new-installation'))).resolves.toBeUndefined()
+})
+
+const nativeParent = path.dirname(NATIVE_DATA_DIRECTORY)
+const retainedParent = `${persistedOsState}/home/umbrel`
+const retainedInstallation = `${retainedParent}/umbrel`
+const mountFailure = `${rugixData}/.rugix/data-mount-error.log`
+
+function nativeInstallation(group: string) {
+	const directory = mountedDirectory as BigIntStats
+	const installation = Object.assign(Object.create(directory), {ino: directory.ino + 1n}) as BigIntStats
+	umbreld.dataDirectory = NATIVE_DATA_DIRECTORY
+	vi.mocked(readRugixBoot).mockResolvedValue({bootFlow: 'grub', activeGroup: group, defaultGroup: group})
+	nativeEntries.set(nativeParent, directory)
+	nativeEntries.set(retainedParent, directory)
+	nativeEntries.set(NATIVE_DATA_DIRECTORY, installation)
+	nativeEntries.set(retainedInstallation, installation)
+	nativeEntries.set('/var/lib/docker', directory)
+	nativeEntries.set(`${persistedOsState}/var/lib/docker`, directory)
+	for (const marker of [
+		mountFailure,
+		displacedInstallPath(NATIVE_DATA_DIRECTORY),
+		`${NATIVE_DATA_DIRECTORY}/import`,
+		`${NATIVE_DATA_DIRECTORY}/.temporary-migration`,
+		`${NATIVE_DATA_DIRECTORY}/${BACKUP_RESTORE_FIRST_START_FLAG}`,
+	]) {
+		nativeEntries.set(marker, undefined)
+	}
+	return directory
+}
+
+test.each(['a', 'b'])(
+	'holds committed native group %s when a different parent hides retained pending state',
+	async (group) => {
+		const directory = nativeInstallation(group)
+		nativeEntries.set(nativeParent, Object.assign(Object.create(directory), {ino: directory.ino + 2n}))
+		nativeEntries.set(`${retainedInstallation}/import`, directory)
+
+		await expect(umbreld.start()).rejects.toThrow('[whole-install-state-unverified]')
+		await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY)).rejects.toThrow(
+			'[whole-install-state-unverified]',
+		)
+		expect(umbreld.auth.start).not.toHaveBeenCalled()
+		expect(umbreld.migration.start).not.toHaveBeenCalled()
+	},
+)
+
+test('holds committed native startup when the data mount is absent', async () => {
+	nativeInstallation('b')
+	findMount.mockRejectedValue(new Error('No matching mount'))
+
+	await expect(umbreld.start()).rejects.toThrow('[whole-install-state-unverified]')
+	expect(umbreld.auth.start).not.toHaveBeenCalled()
+})
+
+test('holds when only one native installation entry is absent under matching parents', async () => {
+	nativeInstallation('a')
+	nativeEntries.set(NATIVE_DATA_DIRECTORY, undefined)
+
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY)).rejects.toThrow('[whole-install-state-unverified]')
+})
+
+test('admits a committed native start without a trial write probe when both live entries are absent', async () => {
+	nativeInstallation('b')
+	nativeEntries.set(NATIVE_DATA_DIRECTORY, undefined)
+	nativeEntries.set(retainedInstallation, undefined)
+
+	await expect(umbreld.start()).resolves.toBeUndefined()
+	expect(findMount).toHaveBeenCalledOnce()
+	expect(umbreld.auth.start).toHaveBeenCalledOnce()
+	expect(commitOsPartition).not.toHaveBeenCalled()
+})
+
+test('limits verified RAM startup to diagnostics and independent credentials', async () => {
+	const directory = nativeInstallation('b')
+	nativeEntries.set(mountFailure, Object.assign(Object.create(directory), {isFile: () => true}))
+	mountOptions('tmpfs rw,relatime')
+
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY)).rejects.toThrow('Ordinary startup is held')
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'credentials')).resolves.toBe('data-recovery')
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'docker')).resolves.toBe('data-recovery')
+	await expect(umbreld.start()).resolves.toBeUndefined()
+	expect(umbreld.server.start).toHaveBeenCalledOnce()
+	expect(umbreld.migration.start).not.toHaveBeenCalled()
+	expect(umbreld.apps.start).not.toHaveBeenCalled()
+})
+
+test.each(['service', 'diagnostics', 'credentials', 'docker'] as const)(
+	'holds the %s consumer when the live install has pending state',
+	async (consumer) => {
+		const directory = nativeInstallation('b')
+		await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, consumer)).resolves.toBe('persistent')
+		nativeEntries.set(`${NATIVE_DATA_DIRECTORY}/import`, directory)
+		await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, consumer)).rejects.toThrow(
+			'[whole-install-pending]',
+		)
+	},
+)
+
+test('rejects Docker startup on a mismatched effective Docker directory during RAM recovery', async () => {
+	const directory = nativeInstallation('b')
+	nativeEntries.set(mountFailure, Object.assign(Object.create(directory), {isFile: () => true}))
+	nativeEntries.set('/var/lib/docker', Object.assign(Object.create(directory), {ino: directory.ino + 2n}))
+	mountOptions('tmpfs rw,relatime')
+
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'docker')).rejects.toMatchObject({
+		cause: {message: 'The data directory at /var/lib/docker is not bound to the expected persistent state'},
+	})
+	await expect(assertCleanWholeInstallState(NATIVE_DATA_DIRECTORY, 'diagnostics')).resolves.toBe('data-recovery')
 })
 
 test('starts the recovery dashboard supervisor without ordinary data writers', async () => {

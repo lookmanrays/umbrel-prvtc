@@ -11,11 +11,16 @@ import semver from 'semver'
 
 import type Umbreld from '../../index.ts'
 
-import isUmbrelHome from '../is-umbrel-home.ts'
+import {getMigrationHardware} from '../is-umbrel-home.ts'
 import type {ProgressStatus} from '../apps/schema.ts'
 import {reboot} from '../system/system.ts'
 import {setSystemStatus} from '../system/routes.ts'
 import {sandboxed} from '../utilities/sandbox.ts'
+import {
+	PREPARED_INSTALL_DIRECTORY,
+	requireWholeInstallActivation,
+	WHOLE_INSTALL_STAGING_DIRECTORY,
+} from '../startup-migrations/whole-install.ts'
 
 let migrationStatus: ProgressStatus = {
 	running: false,
@@ -136,11 +141,8 @@ export async function runPreMigrationChecks(
 	onlyAllowUmbrelHardware = true,
 ) {
 	// Check we're running on Umbrel Home or Umbrel Pro hardware
-	if (onlyAllowUmbrelHardware) {
-		const [isHome, isPro] = await Promise.all([isUmbrelHome(), umbreld.hardware.umbrelPro.isUmbrelPro()])
-		if (!isHome && !isPro) {
-			throw new Error('This feature is only supported on Umbrel Home or Umbrel Pro hardware')
-		}
+	if (onlyAllowUmbrelHardware && !(await getMigrationHardware())) {
+		throw new Error('This feature is only supported on Umbrel Home or Umbrel Pro hardware')
 	}
 
 	// Check migration isn't already running
@@ -177,9 +179,7 @@ export async function runPreMigrationChecks(
 		throw new Error(`Cannot migrate umbrelOS ${externalVersion} data into an umbrelOS ${umbreld.version} install.`)
 	}
 
-	// Check enough storage is available
-	const temporaryData = `${currentInstall}/.temporary-migration`
-	await fse.remove(temporaryData)
+	// Use currently available space. The staging directory can belong to a restore.
 	// TODO: check-disk-space typings are broken ('This expression is not callable.')
 	const {free} = await (checkDiskSpace as any)(currentInstall)
 	const buffer = 1024 * 1024 * 1024 // 1GB
@@ -193,11 +193,12 @@ export async function runPreMigrationChecks(
 
 // Safely migrate data from an external Umbrel install to the current one
 export async function migrateData(currentInstall: string, externalUmbrelInstall: string, umbreld: Umbreld) {
+	requireWholeInstallActivation()
 	setSystemStatus('migrating')
 	updateMigrationStatus({running: false, progress: 0, description: '', error: false})
 
-	const temporaryData = `${currentInstall}/.temporary-migration`
-	const finalData = `${currentInstall}/import`
+	const temporaryData = path.join(currentInstall, WHOLE_INSTALL_STAGING_DIRECTORY)
+	const finalData = path.join(currentInstall, PREPARED_INSTALL_DIRECTORY)
 
 	// Start migration
 	updateMigrationStatus({running: true, description: 'Copying data'})

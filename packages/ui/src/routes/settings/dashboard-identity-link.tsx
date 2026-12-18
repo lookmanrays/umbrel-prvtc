@@ -17,6 +17,7 @@ async function linkPost(path: 'start' | 'complete', body?: FormData) {
 		mode: 'same-origin',
 		credentials: 'same-origin',
 		redirect: 'error',
+		referrerPolicy: 'same-origin',
 		headers: {
 			...dashboardAuthHeaders(),
 			'X-Umbrel-OIDC': '1',

@@ -1781,6 +1781,7 @@
   "login.identity-provider-unavailable": "Поставщик удостоверений недоступен. Повторите попытку позже.",
   "login.password-label": "Пароль",
   "login.password.submit": "Войти",
+  "login.sign-in-with-rauthy": "Войти через Rauthy",
   "login.subtitle": "Введи пароль Umbrel, чтобы войти",
   "login.title": "С возвращением",
   "logout": "Выйти",
