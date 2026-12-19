@@ -1,0 +1,4098 @@
+{
+  "format": "lane-a.psa/1",
+  "revision": 1,
+  "repository": "lookmanrays/umbrel-prvtc",
+  "source": "4d57143001373f936bff597a316fe07a7fe8838d",
+  "root": {
+    "id": "LA",
+    "title": "Privatica Home · Lane A",
+    "commitment": "Serve personal and household devices from the existing fork with useful independently recoverable increments.",
+    "authority": "PLANNING_ONLY",
+    "design": "SD-00 v1.0, SD-01–09 and EDS-01",
+    "commonContracts": "CONTRACTS.md"
+  },
+  "capabilities": [
+    {
+      "id": "P01",
+      "parent": "LA",
+      "title": "Application subdomains and access",
+      "design": "SD-01 v0.3",
+      "lineage": [
+        "PH-001",
+        "PH-002",
+        "PH-018",
+        "R2-19",
+        "#1"
+      ],
+      "spec": "P01.md"
+    },
+    {
+      "id": "P02",
+      "parent": "LA",
+      "title": "Rauthy, household users and application SSO",
+      "design": "SD-02 v0.3",
+      "lineage": [
+        "PH-011",
+        "PH-016",
+        "PH-038",
+        "R2-09",
+        "R2-10",
+        "R2-11",
+        "R2-12",
+        "R2-13",
+        "R2-15",
+        "R2-16",
+        "R2-17",
+        "R2-18",
+        "R2-19",
+        "R2-20",
+        "R2-21",
+        "R2-22",
+        "R2-23",
+        "R2-25",
+        "R2-26",
+        "R2-39",
+        "R2-40"
+      ],
+      "spec": "P02.md"
+    },
+    {
+      "id": "P03",
+      "parent": "LA",
+      "title": "Storage, Files & Cloud",
+      "design": "SD-03 v1.1",
+      "lineage": [
+        "PH-008",
+        "PH-019",
+        "PH-024",
+        "PH-031",
+        "R2-22",
+        "R2-24"
+      ],
+      "spec": "P03.md"
+    },
+    {
+      "id": "P04",
+      "parent": "LA",
+      "title": "Native backup, restore and migration",
+      "design": "SD-04 v1.1",
+      "lineage": [
+        "PH-005",
+        "PH-006",
+        "PH-019",
+        "PH-025",
+        "R1-06",
+        "R1-07",
+        "R1-28",
+        "R2-27",
+        "R2-28",
+        "R2-35",
+        "D-05",
+        "#29",
+        "#34",
+        "#35"
+      ],
+      "spec": "P04.md"
+    },
+    {
+      "id": "P05",
+      "parent": "LA",
+      "title": "Network profiles and workload egress",
+      "design": "SD-05 v1.0",
+      "lineage": [
+        "PH-010",
+        "PH-018"
+      ],
+      "spec": "P05.md"
+    },
+    {
+      "id": "P06",
+      "parent": "LA",
+      "title": "Personal VMs, private sessions and headless services",
+      "design": "SD-06 v1.0",
+      "lineage": [
+        "PH-009",
+        "PH-020",
+        "PH-022",
+        "PH-029"
+      ],
+      "spec": "P06.md"
+    },
+    {
+      "id": "P07",
+      "parent": "LA",
+      "title": "Daily services and collaboration",
+      "design": "SD-07 v0.3",
+      "lineage": [
+        "PH-018",
+        "PH-023",
+        "PH-024"
+      ],
+      "spec": "P07.md"
+    },
+    {
+      "id": "P08",
+      "parent": "LA",
+      "title": "Desktop and VM console windows",
+      "design": "SD-08 v1.2",
+      "lineage": [
+        "PH-021",
+        "PH-009"
+      ],
+      "spec": "P08.md"
+    },
+    {
+      "id": "P09",
+      "parent": "LA",
+      "title": "Management and scoped optimization",
+      "design": "SD-09 v1.1",
+      "lineage": [
+        "PH-003",
+        "PH-004",
+        "PH-012",
+        "PH-013",
+        "PH-015",
+        "PH-017",
+        "PH-026",
+        "PH-036",
+        "PH-041",
+        "U-03",
+        "#38"
+      ],
+      "spec": "P09.md"
+    }
+  ],
+  "modules": [
+    {
+      "id": "LA01-M1",
+      "title": "Address and publication settings",
+      "owner": "Umbrel FileStore settings.appSubdomains owns base, retained aliases and explicit publication intent by app ID.",
+      "provides": "One effective assignment per eligible app for Settings, ingress and P02 callback planning.",
+      "sources": [
+        "packages/umbreld/source/index.ts",
+        "packages/umbreld/source/modules/utilities/file-store.ts",
+        "packages/umbreld/source/modules/lan-ingress/app-subdomains.ts",
+        "packages/umbreld/source/modules/lan-ingress/routes.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app-store.ts",
+        "packages/ui/src/routes/settings/https-access.tsx",
+        "packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx"
+      ],
+      "reuse": "Reuse AppSubdomains DNS validation, app installation identity, queued FileStore.update, private procedures and Settings.",
+      "excludes": "No route registry, DNS automation, second OS-slot configuration, issuer migration or guessed legacy source.",
+      "parent": "P01",
+      "spec": "P01.md#la01-m1",
+      "disposition": "DELTA",
+      "done": "The Owner can control the base, copy or reset a unique address and resolve retained names."
+    },
+    {
+      "id": "LA01-M2",
+      "title": "Public app routes and authentication",
+      "owner": "LanIngress owns the effective route and live listener. AppGateway enforces the selected browser contract. The service owns native protocol authentication.",
+      "provides": "Resolved HTTP and WS access for authorized browsers, eligible P07 clients and P02 handoffs.",
+      "sources": [
+        "packages/umbreld/source/modules/lan-ingress/lan-ingress.ts",
+        "packages/umbreld/source/modules/lan-ingress/app-subdomains.ts",
+        "packages/umbreld/source/modules/app-gateway/app-gateway.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/legacy-compat/app-script",
+        "packages/umbreld/source/modules/apps/legacy-compat/app-script.ts",
+        "packages/umbreld/source/modules/server/app-auth.ts",
+        "packages/umbreld/source/modules/auth/auth.ts"
+      ],
+      "reuse": "Reuse getAppIngressCandidates, updateAppMuxServers, refresh, AppGateway, native handoffs, socket teardown and ordinary app lifecycle.",
+      "excludes": "No second gateway, general path bypass, external remote display, custom protocols, implicit IMAP/SMTP or broad header rewriting.",
+      "parent": "P01",
+      "spec": "P01.md#la01-m2",
+      "disposition": "DELTA",
+      "done": "A ready selected route serves authorized browser traffic and closes on withdrawal without disturbing local access. An eligible service can challenge a native client directly without weakening unrelated browser routes."
+    },
+    {
+      "id": "LA01-M3",
+      "title": "Dashboard launch",
+      "owner": "apps.list and LanIngress supply scoped launch metadata. AppsProvider and useLaunchApp use that result.",
+      "provides": "The right user-visible destination from icons and launch dialogs, including unavailable state.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/event-bus/routes.ts",
+        "packages/ui/src/providers/apps.tsx",
+        "packages/ui/src/hooks/use-launch-app.ts",
+        "packages/ui/src/utils/misc.ts"
+      ],
+      "reuse": "Reuse publicLaunch, exact dashboard-origin comparison, same-origin URL resolution and scoped invalidation.",
+      "excludes": "No guessed dashboard host, port fallback for public origins, permission changes or forced client login.",
+      "parent": "P01",
+      "spec": "P01.md#la01-m3",
+      "disposition": "DELTA",
+      "done": "A permitted user reaches the expected app path or a clear unavailable state."
+    },
+    {
+      "id": "LA02-M1",
+      "title": "Trusted entry and effective privileges",
+      "owner": "LanIngress verifies the entry path. Auth owns native session authority and the single dashboard client binding. AccountIdentity retains one immutable account mapping.",
+      "provides": "Request-scoped effective rights for P01, P03, P06 and P09 including MCP admission, plus two exact dashboard login contexts.",
+      "sources": [
+        "packages/umbreld/source/modules/lan-ingress/lan-ingress.ts",
+        "packages/umbreld/source/modules/server/client-address.ts",
+        "packages/umbreld/source/modules/server/index.ts",
+        "packages/umbreld/source/modules/server/trpc/context.ts",
+        "packages/umbreld/source/modules/server/trpc/is-authenticated.ts",
+        "packages/umbreld/source/modules/auth/auth.ts",
+        "packages/umbreld/source/modules/auth/dashboard-oidc.ts",
+        "packages/umbreld/source/modules/server/dashboard-oidc.ts",
+        "packages/umbreld/source/modules/user/routes.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/files/api.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/system/routes.ts",
+        "packages/umbreld/source/modules/event-bus/routes.ts",
+        "packages/umbreld/source/modules/mcp/server.ts",
+        "packages/os/overlay/usr/lib/umbrel-rauthy/prepare-dashboard.py",
+        "packages/ui/src/modules/auth/dashboard-oidc.tsx",
+        "packages/ui/src/routes/app-auth/index.tsx",
+        "packages/ui/src/routes/settings/https-access.tsx"
+      ],
+      "reuse": "Reuse trusted ingress marking, existing Auth sessions, WS tickets, browser cookies, OIDC state/nonce/PKCE/MFA and private local recovery.",
+      "excludes": "No second identity, public administration, implicit elevation, new admin domain, alternative IdP, new TLS service or VPN manager.",
+      "parent": "P02",
+      "spec": "P02.md#la02-m1",
+      "disposition": "DELTA",
+      "done": "The same account receives effective private administration only on a trusted login and request. Public use remains ordinary across transports."
+    },
+    {
+      "id": "LA02-M2",
+      "title": "Managed household lifecycle",
+      "owner": "Rauthy controls identity, credentials, status and groups. User and AccountIdentity own native IDs, proof of binding, local suspension and Homes.",
+      "provides": "Active linked accounts, status, verified memberships and real Users actions for permission and application consumers.",
+      "sources": [
+        "packages/os/rauthy.md",
+        "packages/umbreld/source/modules/user/account-identity.ts",
+        "packages/umbreld/source/modules/user/user.ts",
+        "packages/umbreld/source/modules/user/routes.ts",
+        "packages/umbreld/source/modules/auth/auth.ts",
+        "packages/umbreld/source/modules/server/dashboard-oidc.ts",
+        "packages/umbreld/source/index.ts",
+        "packages/ui/src/routes/settings/index.tsx",
+        "packages/ui/src/routes/settings/users.tsx",
+        "packages/ui/src/routes/settings/_components/users-access-panel.tsx"
+      ],
+      "reuse": "Reuse managed Rauthy 0.38.3, native creation and deletion, revision guards, permanent tombstones, R2-25 panel and account sessions.",
+      "excludes": "No editable roster replica, mass reset, administrator delegation, generic management API proxy or bootstrap credentials for routine use.",
+      "parent": "P02",
+      "spec": "P02.md#la02-m2",
+      "disposition": "DELTA",
+      "done": "The Owner manages a verified provider link, native personal state and access revocation without data loss. Real Rauthy groups and derived membership are visible and editable with refresh on access change."
+    },
+    {
+      "id": "LA02-M3",
+      "title": "Resource permissions and managed SMB",
+      "owner": "Native appMemberShares and files.memberShares own grants. MemberShares resolves paths. Samba derives eligible exports and controls protocol credentials.",
+      "provides": "One effective grant per resource and operation for the gateway, list, Files, P03 destinations, P04 preflight and SMB clients.",
+      "sources": [
+        "packages/umbreld/source/index.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/auth/auth.ts",
+        "packages/umbreld/source/modules/files/member-shares.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/files/routes.ts",
+        "packages/umbreld/source/modules/files/api.ts",
+        "packages/umbreld/source/modules/files/samba.ts",
+        "packages/umbreld/source/modules/startup-migrations/iam-preflight.ts",
+        "packages/umbreld/source/modules/event-bus/routes.ts",
+        "packages/ui/src/hooks/use-app-member-shares.ts",
+        "packages/ui/src/features/files/hooks/use-member-shares.ts",
+        "packages/ui/src/features/files/hooks/use-shares.ts",
+        "packages/ui/src/routes/settings/_components/users-access-panel.tsx"
+      ],
+      "reuse": "Reuse direct and all-member grants, native share events, appAccessChanged, held-directory checks, Samba passdb, naming, reload and close-share paths.",
+      "excludes": "No app data grant by launch, policy engine, re-export by members, blanket ownership changes, extra file server or OIDC-as-SMB login.",
+      "parent": "P02",
+      "spec": "P02.md#la02-m3",
+      "disposition": "DELTA",
+      "done": "Effective grants match the visible list, gateway, handoff and active connections. An authorized member reads or writes exactly as granted while retaining a private Home. An enabled protocol user can mount only intended folders with the correct effective mode."
+    },
+    {
+      "id": "LA02-M4",
+      "title": "Installed application SSO",
+      "owner": "Apps owns enabled integration intent per installed app. Rauthy owns each application client. The service owns its account mapping, roles and sessions.",
+      "provides": "Owner-activated automatic or manual OIDC setup for compatible installed apps, with truthful native login and revocation status.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/app-sso.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/auth/auth.ts",
+        "packages/umbreld/source/modules/lan-ingress/lan-ingress.ts",
+        "packages/os/rauthy.md",
+        "packages/ui/src/modules/app-store/app-page/app-settings-dialog.tsx",
+        "packages/ui/src/routes/settings/_components/users-access-panel.tsx"
+      ],
+      "reuse": "Reuse R2-20 prepareAppSso ownership/readback, installed manifest and app lifecycle, native Rauthy client management and app settings.",
+      "excludes": "No named pilot, automatic registration on launch, universal account linking, default LDAP, secret propagation through ordinary views or arbitrary redirect rewrites.",
+      "parent": "P02",
+      "spec": "P02.md#la02-m4",
+      "disposition": "DELTA",
+      "done": "An authorized user reaches their linked app account through a working supported OIDC setup. Revoked users lose new access."
+    },
+    {
+      "id": "LA03-M1",
+      "title": "Mounted storage in Files",
+      "owner": "Files owns native mount preferences and network configuration. Live OS mounts and hardware status determine availability.",
+      "provides": "Verified mounted roots and DestinationRef resolution for Files, apps, machines, Cloud and P04.",
+      "sources": [
+        "packages/umbreld/source/index.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/files/cloud-types.ts",
+        "packages/umbreld/source/modules/files/cloud.ts",
+        "packages/umbreld/source/modules/files/routes.ts",
+        "packages/umbreld/source/modules/files/external-storage.ts",
+        "packages/umbreld/source/modules/files/network-storage.ts",
+        "packages/umbreld/source/modules/hardware/internal-storage.ts",
+        "packages/umbreld/source/modules/hardware/raid.ts",
+        "packages/umbreld/source/modules/hardware/routes.ts",
+        "packages/umbreld/source/modules/system/system-disk.ts",
+        "packages/umbreld/source/modules/startup-migrations/iam-preflight.ts",
+        "packages/umbreld/source/modules/utilities/held-directory.ts",
+        "packages/os/umbrelos.Dockerfile",
+        "packages/os/package-versions/amd64.txt",
+        "packages/ui/src/features/storage/manager/manager.tsx",
+        "packages/ui/src/features/storage/hooks/use-storage-manager.ts",
+        "packages/ui/src/features/files/components/dialogs/add-network-share-dialog/index.tsx"
+      ],
+      "reuse": "InternalStorage inventory, Raid status, ExternalStorage mount queue and events, NetworkStorage CIFS watcher, Files destination and held-directory checks.",
+      "excludes": "No automatic internal import, forced formatting, pool conversion, automatic tiering, second registry or NFS server.",
+      "parent": "P03",
+      "spec": "P03.md#la03-m1",
+      "disposition": "DELTA",
+      "done": "Selected internal media reattach without pool changes, and consumers reject wrong media on a reused path. Private NFS mount, reconnect, mode enforcement and safe removal work beside SMB."
+    },
+    {
+      "id": "LA03-M2",
+      "title": "Personal and shared folders",
+      "owner": "MemberShares owns file grants under P02. Files validates backing and containment for each selected folder.",
+      "provides": "Authorized mounted subfolders to existing Files and P02 Samba enforcement.",
+      "sources": [
+        "packages/umbreld/source/modules/files/member-shares.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/files/routes.ts",
+        "packages/umbreld/source/modules/files/samba.ts",
+        "packages/umbreld/source/modules/startup-migrations/iam-preflight.ts",
+        "packages/ui/src/features/files/hooks/use-member-shares.ts"
+      ],
+      "reuse": "Owner and member Home roots, MemberShares.authorize, sharedPathsFor, visibleChildrenFor, Files traversal and native share mutation events.",
+      "excludes": "No parallel ACLs, ownership rewrite, Home relocation or automatic sharing of new media.",
+      "parent": "P03",
+      "spec": "P03.md#la03-m2",
+      "disposition": "DELTA",
+      "done": "The intended account receives its P02 rights on the original verified backing alone."
+    },
+    {
+      "id": "LA03-M3",
+      "title": "Application data and folder selection",
+      "owner": "App stores native dataRootLocation, move marker and service mount choices. Files validates storage.",
+      "provides": "Supported app-data moves and bound per-service folders for native Apps and daily services.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/ui/src/modules/app-store/app-page/app-settings-storage.tsx"
+      ],
+      "reuse": "App.moveDataRoot, recovery staging, Apps storage reservations, declared folder slots and readOnly custom mounts.",
+      "excludes": "No generic live DB move, synthetic-ownership app data roots, user sharing of managed content or implied backup.",
+      "parent": "P03",
+      "spec": "P03.md#la03-m3",
+      "disposition": "DELTA",
+      "done": "An eligible app reopens its data and bound folder after restart, or identifies a missing source."
+    },
+    {
+      "id": "LA03-M4",
+      "title": "VM disk placement",
+      "owner": "Machines stores diskPath and the selected parent backing in its existing machine definition.",
+      "provides": "Validated custom or catalog disk location to the existing native guest lifecycle in P06.",
+      "sources": [
+        "packages/umbreld/source/modules/machines/machines.ts",
+        "packages/umbreld/source/modules/machines/routes.ts",
+        "packages/umbreld/source/modules/machines/machine-store.ts",
+        "packages/ui/src/features/machines/components/create-machine.tsx",
+        "packages/ui/src/features/machines/components/machine-settings.tsx"
+      ],
+      "reuse": "machines.create, custom picker, machineDefinitionSchema, creation space checks, install staging, per-machine locks and blockStoragePaths.",
+      "excludes": "No new guest runtime, automatic disk mover, online QCOW2 copy or universal remote storage support.",
+      "parent": "P03",
+      "spec": "P03.md#la03-m4",
+      "disposition": "DELTA",
+      "done": "A catalog guest boots from its chosen drive and refuses a substituted location."
+    },
+    {
+      "id": "LA03-M5",
+      "title": "Personal Cloud access",
+      "owner": "CloudManager owns per-account records and jobs. CloudAuth and CloudRclone own provider configuration and transfer. Files controls local writes.",
+      "provides": "Authenticated remote listing, selected download and non-destructive import alongside existing protected mirrors.",
+      "sources": [
+        "packages/umbreld/source/modules/files/cloud.ts",
+        "packages/umbreld/source/modules/files/cloud-auth.ts",
+        "packages/umbreld/source/modules/files/cloud-rclone.ts",
+        "packages/umbreld/source/modules/files/cloud-types.ts",
+        "packages/umbreld/source/modules/files/routes.ts",
+        "packages/umbreld/source/modules/files/api.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/ui/src/features/files/hooks/use-cloud.ts",
+        "packages/ui/src/features/files/components/listing/cloud-account-listing/index.tsx",
+        "packages/ui/src/features/files/components/shared/cloud-constellation.tsx",
+        "packages/ui/src/features/files/components/dialogs/cloud-add-dialog/index.tsx",
+        "packages/os/package-versions/amd64.txt"
+      ],
+      "reuse": "Per-user accounts, OAuth begin/complete, config transactions, provider locations, browse, Rclone 1.75.2, queues, storage leases and mirror protections.",
+      "excludes": "No sync engine, new OAuth proxy, remote writes, permanent mount, S3 Files provider or conversion of existing jobs.",
+      "parent": "P03",
+      "spec": "P03.md#la03-m5",
+      "disposition": "DELTA",
+      "done": "An account holder browses actual remote content and imports without modifying unrelated files or creating a mirror. A permitted account can consent, read and import using the supported read-only connection."
+    },
+    {
+      "id": "LA04-M1",
+      "title": "Repository access",
+      "owner": "Backups owns repository associations and target connection lifecycle. Files owns stable mount identity.",
+      "provides": "Independent encrypted repository access for backup, browsing and recovery.",
+      "sources": [
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/backups/routes.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/utilities/sandbox.ts",
+        "packages/umbreld/source/index.ts",
+        "packages/ui/src/features/backups/components/setup-wizard.tsx",
+        "packages/ui/src/features/backups/components/configure-wizard.tsx",
+        "packages/ui/src/routes/onboarding/restore.tsx"
+      ],
+      "reuse": "Keep addRepository, connect, repository, existing passwords and Files resolution. Use native Kopia backends.",
+      "excludes": "No second engine, sync bridge, new provider in Files or plaintext secret output.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m1",
+      "disposition": "DELTA",
+      "done": "The owner can reach a separate encrypted destination after restart and reconnect from scratch. A compatible S3 namespace supports create, protected reconnect and recovery. An authenticated trusted SFTP directory supports the same backup lifecycle. An eligible additional disk remains bound by backing identity across restart and reconnect."
+    },
+    {
+      "id": "LA04-M2",
+      "title": "Coherent native capture",
+      "owner": "Backups owns the run and its primary snapshot. Rauthy and native store retain authority over their state.",
+      "provides": "Matched private issuer payload and saved permissions for one restorable installation.",
+      "sources": [
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/utilities/file-store.ts",
+        "packages/umbreld/source/modules/utilities/sandbox.ts",
+        "packages/umbreld/source/modules/utilities/held-directory.ts",
+        "packages/os/overlay/usr/lib/umbrel-rauthy/backup-pair.py",
+        "packages/os/overlay/usr/lib/umbrel-rauthy/start.py",
+        "packages/os/overlay/usr/lib/umbrel-rauthy/prepare-dashboard.py",
+        "packages/os/rauthy.md",
+        "packages/os/umbrelos.Dockerfile"
+      ],
+      "reuse": "Use #29 payload checks, native Hiqlite checkpoint, SQLite preparation, VM overlays and backupQueue.",
+      "excludes": "No human-managed pair, held login during data transfer, raw live DB copy or parallel scheduler.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m2",
+      "disposition": "DELTA",
+      "done": "Manual and scheduled runs provide verified native and managed identity contents in the selected primary."
+    },
+    {
+      "id": "LA04-M3",
+      "title": "Staged activation and backup recovery",
+      "owner": "Backups owns exact selected manifest and target placement. Startup migrations alone publish the installation.",
+      "provides": "One coherent restart for restore and offline transfer, with fresh sign-in and saved access.",
+      "sources": [
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/backups/routes.ts",
+        "packages/umbreld/source/modules/startup-migrations/whole-install.ts",
+        "packages/umbreld/source/modules/startup-migrations/index.ts",
+        "packages/umbreld/source/modules/startup-migrations/iam-preflight.ts",
+        "packages/umbreld/source/modules/auth/auth.ts",
+        "packages/umbreld/source/index.ts",
+        "packages/os/overlay/etc/systemd/system/umbrel.service",
+        "packages/os/overlay/etc/systemd/system/docker.service.d/umbrel-installation.conf",
+        "packages/os/overlay/usr/lib/umbrel-rauthy/prepare-dashboard.py",
+        "packages/ui/src/features/backups/components/restore-wizard.tsx",
+        "packages/ui/src/routes/onboarding/restore.tsx"
+      ],
+      "reuse": "Keep #getSelectedBackup, staged copy, promoteUmbrelDatabaseBackup, displacement and boot exchange, Auth.start and first-start cleanup.",
+      "excludes": "No implicit legacy activation, persistent decision ledger, newer-rights merge or reuse of old sessions.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m3",
+      "disposition": "DELTA",
+      "done": "Only a coherent supported prepared tree reaches normal startup and login. The owner can select and recover a complete point and sign in after a normal restart."
+    },
+    {
+      "id": "LA04-M4",
+      "title": "Additional source composition",
+      "owner": "Backups owns explicit selection and primary coverage record. P03 resolves storage identities.",
+      "provides": "Retained child snapshots available through one backup choice and validated destination mappings.",
+      "sources": [
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/backups/routes.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/files/cloud-types.ts",
+        "packages/ui/src/features/backups/components/backups-exclusions.tsx",
+        "packages/ui/src/features/backups/components/restore-wizard.tsx"
+      ],
+      "reuse": "Use one-filesystem snapshots in one repository, Kopia pins and maintenance, P03 DestinationRef and existing restore staging.",
+      "excludes": "No automatic media inclusion, separate catalog, global atomicity claim or latest-snapshot substitution.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m4",
+      "disposition": "DELTA",
+      "done": "A selected backup retains required child snapshots and restores explicitly mapped sources."
+    },
+    {
+      "id": "LA04-M5",
+      "title": "Offline Migration Assistant",
+      "owner": "Migration owns read-only source discovery, compatibility and staged transfer. Startup migrations own activation.",
+      "provides": "An intact stopped source and equivalent usable installation on a compatible target.",
+      "sources": [
+        "packages/umbreld/source/modules/migration/migration.ts",
+        "packages/umbreld/source/modules/migration/routes.ts",
+        "packages/umbreld/source/modules/is-umbrel-home.ts",
+        "packages/umbreld/source/modules/system/native-trial-storage.ts",
+        "packages/os/overlay/opt/umbrel-data/umbrel-data-mount",
+        "packages/os/overlay/etc/fstab",
+        "packages/ui/src/routes/settings/migration-assistant.tsx"
+      ],
+      "reuse": "Reuse runPreMigrationChecks, current capacity checks, sandboxed migrateData copy and progress, native ZFS layout.",
+      "excludes": "No live sync, source mutation, generic imaging, forced imports or transfer of the source boot pool.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m5",
+      "disposition": "DELTA",
+      "done": "The stopped original remains intact and its accounts and data work on the fresh target."
+    },
+    {
+      "id": "LA04-M6",
+      "title": "Mac client backups",
+      "owner": "Samba owns files.shares and generated exports. P02 owns effective permissions.",
+      "provides": "A dedicated private Time Machine destination on selected eligible storage.",
+      "sources": [
+        "packages/umbreld/source/modules/files/samba.ts",
+        "packages/umbreld/source/modules/files/routes.ts",
+        "packages/umbreld/source/modules/files/files.ts",
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/startup-migrations/iam-preflight.ts"
+      ],
+      "reuse": "Reuse current fruit, share queue, native credentials, storage change handling and owner settings.",
+      "excludes": "No new SMB server, public SMB, client backup ingestion or hard quota claim from a reported limit.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m6",
+      "disposition": "DELTA",
+      "done": "An authorized Mac can back up to selected storage and resume after remount."
+    },
+    {
+      "id": "LA04-M7",
+      "title": "Independent OS recovery",
+      "owner": "Rugix owns boot groups. The signed update path and native startup own trial acceptance.",
+      "provides": "Owner-operated recovery preserving existing installation data when the dashboard fails.",
+      "sources": [
+        "packages/umbreld/source/modules/update/install-release.ts",
+        "packages/umbreld/source/modules/update/rugix.ts",
+        "packages/umbreld/source/modules/update/cli.ts",
+        "packages/umbreld/source/modules/system/native-trial-storage.ts",
+        "packages/umbreld/source/modules/system/native-trial-startup.vm.test.ts",
+        "packages/umbreld/source/index.ts",
+        "packages/os/rugix/recipes/setup-rugix/files/system.toml"
+      ],
+      "reuse": "Keep existing signed update and A/B fallback, recovery mode, backing checks and late commitOsPartition.",
+      "excludes": "No replacement updater, forced factory reset, live fault injection or automatic data rollback.",
+      "parent": "P04",
+      "spec": "P04.md#la04-m7",
+      "disposition": "CONFIGURE",
+      "done": "A privileged local path permits return to compatible system software without replacing current data."
+    },
+    {
+      "id": "LA05-M1",
+      "title": "Physical profiles and strict forwarding",
+      "owner": "NetworkManager owns real links and L3 configuration. System Settings persist profile identity, preferences and confirmed network intent.",
+      "provides": "Active binding, status and scoped routing policy for eligible workloads.",
+      "sources": [
+        "packages/umbreld/source/index.ts",
+        "packages/umbreld/source/modules/system/routes.ts",
+        "packages/umbreld/source/modules/system/system.ts",
+        "packages/os/overlay/opt/umbrel-static-ip-restore/umbrel-static-ip-restore",
+        "packages/ui/src/routes/settings/advanced-network.tsx"
+      ],
+      "reuse": "getNetworkInterfaces, setStaticIp and restoreWiFi, bridge-aware NM readback, static IP revert and early restore.",
+      "excludes": "No host route replacement, router platform, bonding, multi-Wi-Fi registry or automatic failover.",
+      "parent": "P05",
+      "spec": "P05.md#la05-m1",
+      "disposition": "DELTA",
+      "done": "Owner sees usable adapters, local-only state and correct link after boot. Selection supports strict forwarding without altering management."
+    },
+    {
+      "id": "LA05-M2",
+      "title": "Workload attachments",
+      "owner": "Apps and Machines each own their optional profile reference. Docker and libvirt own runtime networks.",
+      "provides": "A verified source binding for each selected app or NAT VM, preserving gateway and private console behavior.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/legacy-compat/app-script",
+        "packages/umbreld/source/modules/apps/legacy-compat/docker-compose.common.yml",
+        "packages/umbreld/source/modules/lan-ingress/lan-ingress.ts",
+        "packages/umbreld/source/modules/machines/routes.ts",
+        "packages/umbreld/source/modules/machines/domain.ts",
+        "packages/umbreld/source/modules/machines/machine-store.ts",
+        "packages/umbreld/source/modules/machines/libvirt.ts",
+        "packages/umbreld/source/modules/machines/machine-network.ts",
+        "packages/umbreld/source/modules/machines/lan-bridge.ts",
+        "packages/ui/src/routes/settings/app-settings.tsx",
+        "packages/ui/src/features/machines/components/create-machine.tsx",
+        "packages/ui/src/features/machines/components/machine-settings.tsx"
+      ],
+      "reuse": "App settings and generated Compose override, ingress refresh, machine leases, NAT clean-traffic and firewall reconciliation.",
+      "excludes": "No shared-subnet takeover, Wi-Fi bridging, ingress permission changes or forced restart of unrelated workloads.",
+      "parent": "P05",
+      "spec": "P05.md#la05-m2",
+      "disposition": "DELTA",
+      "done": "An eligible project takes its configured route and still opens. Unsupported projects retain Default. A NAT guest has a selected route independent of bridge mode and other guests."
+    },
+    {
+      "id": "LA05-M3",
+      "title": "Private overlay and one selective exit",
+      "owner": "Installed Tailscale owns the host Tailnet and active node. Guest clients own independent state. Settings may designate a single eligible physical profile.",
+      "provides": "Continued private access, independent VM networking and conditional inherited exit for selected workloads.",
+      "sources": [
+        "packages/umbreld/source/modules/system/tailscale.ts",
+        "packages/umbreld/source/modules/system/routes.ts",
+        "packages/umbreld/source/modules/lan-ingress/app-subdomains.ts",
+        "packages/umbreld/source/modules/machines/machine-network.ts",
+        "packages/ui/src/routes/settings/advanced-network.tsx"
+      ],
+      "reuse": "Current private client and browser hostname readback, direct guest NAT and native Tailscale client settings.",
+      "excludes": "No host multi-client or VPN manager, new grants system, per-app tunnel or host-wide exit change.",
+      "parent": "P05",
+      "spec": "P05.md#la05-m3",
+      "disposition": "CONFIGURE",
+      "done": "Guest-native Tailnet access works without host client changes. Selected eligible workloads alone use the node through the chosen uplink, with no silent fallback."
+    },
+    {
+      "id": "LA06-M1",
+      "title": "Native Machines and full guest profiles",
+      "owner": "Native MachineStore owns machine definitions and persistent disk references. KVM/QEMU and libvirt execute them.",
+      "provides": "Full desktop guests, lifecycle and resource controls for the Owner and authorized display consumers.",
+      "sources": [
+        "packages/umbreld/source/modules/machines/machines.ts",
+        "packages/umbreld/source/modules/machines/routes.ts",
+        "packages/umbreld/source/modules/machines/machine-store.ts",
+        "packages/umbreld/source/modules/machines/domain.ts",
+        "packages/umbreld/source/modules/machines/libvirt.ts",
+        "packages/umbreld/source/modules/machines/safe-download.ts",
+        "packages/ui/src/features/machines/components/create-machine.tsx",
+        "packages/ui/src/features/machines/components/machine-settings.tsx"
+      ],
+      "reuse": "Machines.capabilities, catalog and custom image paths, create, updateSettings, existing backup interlocks and disk growth checks.",
+      "excludes": "No new hypervisor, mandatory image factory, unsupported media, resource scheduler, GPU project or duplicate storage/network selection.",
+      "parent": "P06",
+      "spec": "P06.md#la06-m1",
+      "disposition": "CONFIGURE",
+      "done": "Each selected authorized desktop is usable and retains files across a controlled restart with supported resource settings."
+    },
+    {
+      "id": "LA06-M2",
+      "title": "Managed VM display access",
+      "owner": "MachineStore owns explicit assignment. Native P02 principal and verified ingress decide access. MachineConsoleSessions owns live display control.",
+      "provides": "A private account-filtered Machines view and authorized browser console, also usable by P08.",
+      "sources": [
+        "packages/umbreld/source/modules/machines/routes.ts",
+        "packages/umbreld/source/modules/machines/machines.ts",
+        "packages/umbreld/source/modules/machines/domain.ts",
+        "packages/umbreld/source/modules/machines/machine-store.ts",
+        "packages/umbreld/source/modules/server/trpc/trpc.ts",
+        "packages/umbreld/source/modules/server/index.ts",
+        "packages/umbreld/source/modules/user/routes.ts",
+        "packages/umbreld/source/modules/auth/auth.ts",
+        "packages/umbreld/source/modules/event-bus/routes.ts",
+        "packages/umbreld/source/modules/event-bus/event-bus.ts",
+        "packages/umbreld/source/modules/server/machine-console-sessions.ts",
+        "packages/umbreld/source/modules/server/machine-console-socket.ts",
+        "packages/umbreld/source/modules/server/machine-audio-socket.ts",
+        "packages/ui/src/features/machines/components/machine-display.tsx",
+        "packages/ui/src/features/machines/components/machine-console.tsx",
+        "packages/ui/src/features/machines/hooks/use-machines.ts",
+        "packages/ui/src/features/machines/touch/rfb-guest.tsx",
+        "packages/ui/src/features/machines/hooks/use-machine-audio.ts",
+        "packages/ui/src/providers/apps.tsx"
+      ],
+      "reuse": "Private owner procedures, one-use browser WebSocket ticket, session teardown, one console per VM, touch, audio and clipboard.",
+      "excludes": "No new IAM, public remote display, unrestricted machine list, member host administration, MCP control or assumption of guest credential revocation.",
+      "parent": "P06",
+      "spec": "P06.md#la06-m2",
+      "disposition": "DELTA",
+      "done": "Owner administration and isolated member access work through native private display and revocation reaches active managed sessions."
+    },
+    {
+      "id": "LA06-M3",
+      "title": "Guest remote access and application sessions",
+      "owner": "The individual guest owns local accounts, session processes, installed software, user files and remote protocol sign-in.",
+      "provides": "Private full-guest display and persistent Linux GUI application access from familiar devices where supported.",
+      "sources": [
+        "packages/umbreld/source/modules/machines/machines.ts",
+        "packages/umbreld/source/modules/machines/domain.ts",
+        "packages/umbreld/source/modules/machines/libvirt.ts",
+        "packages/umbreld/source/modules/machines/machine-network.ts",
+        "packages/ui/src/features/machines/components/machine-display.tsx",
+        "packages/ui/src/features/machines/components/fullscreen-console.tsx"
+      ],
+      "reuse": "Native OS install, virtual display, existing authenticated noVNC maintenance console, private guest networking and vendor clients.",
+      "excludes": "No required local IDE, new display protocol, per-app VM fleet, public remote tool, second VDI gateway or full desktop requirement for the Application VM.",
+      "parent": "P06",
+      "spec": "P06.md#la06-m3",
+      "disposition": "CONFIGURE",
+      "done": "A compatible client reaches an authorized guest privately with the intended login or sharing behavior. An unprivileged user can use a real GUI app in a persistent guest without a full desktop shell. Browser and native thin clients resume the same running guest application without opening a new instance. Desired compatible apps open their actual projects and preserve user state, including authorized ChatGPT and Codex use. When graphics and portal conditions hold, the guest editor opens, renders and saves a project."
+    },
+    {
+      "id": "LA06-M4",
+      "title": "Independent headless containers",
+      "owner": "Native Apps owns packaged lifecycle. Owner-managed Compose separately owns a standalone project and its volume configuration.",
+      "provides": "Background service with its own restart and data policy independent of GUI sessions.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/app-repository.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/legacy-compat/app-script",
+        "packages/umbreld/source/modules/lan-ingress/lan-ingress.ts",
+        "packages/umbreld/source/modules/server/app-auth.ts",
+        "packages/umbreld/source/modules/machines/machines.ts",
+        "packages/ui/src/utils/misc.ts"
+      ],
+      "reuse": "App repository and existing install/start/stop/update mechanisms, standard Docker Compose project lifecycle.",
+      "excludes": "No fake browser port, host socket delegation, arbitrary host Compose UI, second manager or dependency on GUI VM.",
+      "parent": "P06",
+      "spec": "P06.md#la06-m4",
+      "disposition": "CONFIGURE",
+      "done": "A useful service can start, stop and update without a GUI VM or competing control surface. An actual portless package receives native lifecycle controls without a browser endpoint."
+    },
+    {
+      "id": "LA07-M1",
+      "title": "Mail, calendar and contacts",
+      "owner": "Stalwart holds local recipients, mail, calendar and address book state. Existing providers retain outside accounts.",
+      "provides": "Native mail and PIM clients, with optional JMAP webmail and separately authorized external delivery.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/app-sso.ts",
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/apps/app-repository.ts",
+        "packages/umbreld/source/modules/lan-ingress/lan-ingress.ts",
+        "packages/umbreld/source/modules/app-gateway/app-gateway.ts"
+      ],
+      "reuse": "Catalog Stalwart, Apps service configuration, native submission, IMAP, JMAP and DAV, P01 endpoints, P02 client and P04 capture.",
+      "excludes": "No improvised aggregation engine, VM mail client, compulsory webmail, automatic forwarding, paid relay or unapproved cutover.",
+      "parent": "P07",
+      "spec": "P07.md#la07-m1",
+      "disposition": "CONFIGURE",
+      "done": "A permitted device sends and receives local mail, synchronizes a calendar and contact, and cannot access an unshared collection. Revoking the selected credential stops new access. The correct user opens and replies from the existing mailbox with no administrative exposure. The native client sees only its linked accounts, sends through the correct identity and reflects mail flags, calendar and contact changes in both directions. Disconnect preserves provider data. Own-domain mail arrives and sends with correct authentication and alignment. Unapproved relay and administrative exposure remain denied. Prior routing is recoverable."
+    },
+    {
+      "id": "LA07-M2",
+      "title": "Sync libraries and office",
+      "owner": "Seafile owns files, versions, tokens and shares. Document Server edits through Seafile's authenticated connector.",
+      "provides": "Native device library sync and protected desktop-browser collaboration.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/app-sso.ts",
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/apps/app-store.ts",
+        "packages/umbreld/source/modules/app-gateway/app-gateway.ts",
+        "packages/ui/src/modules/app-store/app-page/app-settings-storage.tsx"
+      ],
+      "reuse": "Seafile CE, MariaDB and existing package settings, native grants, ONLYOFFICE Docs CE connector, managed roots and Kopia.",
+      "excludes": "No block-store browsing, automatic Home duplication, extra office authority, paid edition or required mobile-browser editing.",
+      "parent": "P07",
+      "spec": "P07.md#la07-m2",
+      "disposition": "CONFIGURE",
+      "done": "A permitted native client saves and retrieves a version, a collaborator sees the intended library and a restricted user cannot write it. Two permitted editors save a common document, a restricted reader cannot edit it and reopening in Seafile shows the persisted version."
+    },
+    {
+      "id": "LA07-M3",
+      "title": "Media and book access",
+      "owner": "Files owns original folders. Each service owns its metadata, playback state and native library permissions.",
+      "provides": "Native video, music and EPUB/PDF use plus optional specialist audio clients.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/app-sso.ts",
+        "packages/umbreld/source/modules/backups/backups.ts",
+        "packages/umbreld/source/modules/apps/app-repository.ts",
+        "packages/ui/src/modules/app-store/app-page/app-settings-storage.tsx"
+      ],
+      "reuse": "Existing folderAccess slots and getFolderAccessSlots, App Settings, Jellyfin, Kavita, optional Navidrome and Audiobookshelf.",
+      "excludes": "No destructive imports, forced Calibre database, automatic supplemental media backup, custom auth plugin, photo portal or device management.",
+      "parent": "P07",
+      "spec": "P07.md#la07-m3",
+      "disposition": "CONFIGURE",
+      "done": "An authorized device streams video and music without a dashboard prompt. Its user cannot see a restricted library or alter source media. An authorized reader opens a sample of each format. An ungranted library stays inaccessible and original files are unmodified. A permitted client streams a track and retains its playlist after restart. The intended user resumes a title from a saved position and unrelated libraries stay private."
+    },
+    {
+      "id": "LA08-M1",
+      "title": "Machines display placement",
+      "owner": "The authenticated desktop owns transient view placement. Machines owns VM and console state.",
+      "provides": "Independent private VM frames alongside one native sheet for authorized desktop users.",
+      "sources": [
+        "packages/ui/src/router.tsx",
+        "packages/ui/src/modules/window-manager/window-host.tsx",
+        "packages/ui/src/modules/window-manager/window-slot.tsx",
+        "packages/ui/src/modules/window-manager/window-routes.tsx",
+        "packages/ui/src/features/machines/index.tsx",
+        "packages/ui/src/features/machines/routes.tsx",
+        "packages/ui/src/features/machines/hooks/use-machines.ts",
+        "packages/ui/src/features/machines/components/machine-rail.tsx",
+        "packages/ui/src/features/machines/components/machine-window.tsx",
+        "packages/ui/src/features/machines/components/machine-display.tsx",
+        "packages/ui/src/features/machines/components/machine-console.tsx",
+        "packages/ui/src/features/machines/components/fullscreen-console.tsx",
+        "packages/umbreld/source/modules/server/machine-console-sessions.ts"
+      ],
+      "reuse": "Mounted sheet, inert slots, Dock, cached Machines list, MachineDisplay, native noVNC resize, tickets, supersession, touch and full-screen routes.",
+      "excludes": "No general window manager, guest power changes on close, public display, new protocol, stored geometry or app embedding.",
+      "parent": "P08",
+      "spec": "P08.md#la08-m1",
+      "disposition": "DELTA",
+      "done": "Distinct VM frames stay independent and interactive without duplicate viewers, lost Files focus or guest shutdown. Native separate and touch modes survive."
+    },
+    {
+      "id": "LA09-M1",
+      "title": "Native operations and resource visibility",
+      "owner": "System, Apps, Machines and Search retain settings, scoped status and lifecycle. Live Usage is a projection.",
+      "provides": "Device diagnostics, sizing and authorized actions for owners, filtered usage for members.",
+      "sources": [
+        "packages/umbreld/source/modules/system/routes.ts",
+        "packages/umbreld/source/modules/system/system.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/apps/apps.ts",
+        "packages/umbreld/source/modules/machines/routes.ts",
+        "packages/umbreld/source/modules/notifications/notifications.ts",
+        "packages/umbreld/source/modules/server/index.ts",
+        "packages/umbreld/source/modules/files/file-index.ts",
+        "packages/umbreld/source/modules/hardware/raid.ts",
+        "packages/umbreld/source/index.ts",
+        "packages/os/overlay/etc/systemd/zram-generator.conf",
+        "packages/os/overlay/etc/sysctl.d/99-vm-zram-parameters.conf",
+        "packages/os/overlay/etc/modprobe.d/zfs.conf",
+        "packages/ui/src/routes/live-usage.tsx",
+        "packages/ui/src/routes/settings/search.tsx",
+        "packages/ui/src/modules/app-store/app-page/app-settings-advanced.tsx"
+      ],
+      "reuse": "System usage and diagnostic routes, account notifications, app autoStart, VM updateSettings and worker configuration.",
+      "excludes": "No synthetic performance target, resource allocator, general limit UI, replacement runtime, management dashboard or monitoring service.",
+      "parent": "P09",
+      "spec": "P09.md#la09-m1",
+      "disposition": "REUSE",
+      "done": "Device diagnostics, sizing and authorized actions for owners, filtered usage for members."
+    },
+    {
+      "id": "LA09-M2",
+      "title": "Private owner MCP",
+      "owner": "Mcp owns opt-in state, shared grants and labeled revocable credentials. P02 owns effective administration and trusted ingress.",
+      "provides": "Optional native owner tools for a trusted private client.",
+      "sources": [
+        "packages/umbreld/source/modules/mcp/mcp.ts",
+        "packages/umbreld/source/modules/mcp/routes.ts",
+        "packages/umbreld/source/modules/mcp/server.ts",
+        "packages/umbreld/source/modules/server/index.ts",
+        "packages/umbreld/source/modules/server/trpc/trpc.ts",
+        "packages/umbreld/source/index.ts",
+        "packages/ui/src/routes/settings/mcp/index.tsx"
+      ],
+      "reuse": "Private procedures for settings, native bearer authentication, permission checks, token revocation and first-restore reset.",
+      "excludes": "No public administration, member credentials, per-token policy, external product endpoint changes or default activation.",
+      "parent": "P09",
+      "spec": "P09.md#la09-m2",
+      "disposition": "DELTA",
+      "done": "Optional native owner tools for a trusted private client."
+    },
+    {
+      "id": "LA09-M3",
+      "title": "Signed updates and maintenance",
+      "owner": "Update owns selected channel, release verification, candidate pinning and installation status.",
+      "provides": "Trusted OTA delivery for all compatible increments with P04 recovery.",
+      "sources": [
+        "packages/umbreld/source/modules/update/routes.ts",
+        "packages/umbreld/source/modules/update/update.ts",
+        "packages/umbreld/source/modules/update/release-signing.ts",
+        "packages/umbreld/source/modules/update/install-release.ts",
+        "packages/umbreld/source/modules/update/rugix.ts"
+      ],
+      "reuse": "Native signed manifest, stable and beta channels, exact candidate check and verified bundle installation.",
+      "excludes": "No updater redesign, automatic intake of unrelated upstream changes, signing changes or live rollout.",
+      "parent": "P09",
+      "spec": "P09.md#la09-m3",
+      "disposition": "REUSE",
+      "done": "Trusted OTA delivery for all compatible increments with P04 recovery."
+    },
+    {
+      "id": "LA09-M4",
+      "title": "Community application packages",
+      "owner": "Each trusted store repository owns package metadata and Compose. Apps owns installation and lifecycle, each external product owns its release and data contract.",
+      "provides": "Separate native store and launcher entries with product icons, authenticated service and persistent state.",
+      "sources": [
+        "packages/umbreld/source/modules/apps/app-repository.ts",
+        "packages/umbreld/source/modules/apps/app-store.ts",
+        "packages/umbreld/source/modules/apps/manifest-compatibility.ts",
+        "packages/umbreld/source/modules/apps/schema.ts",
+        "packages/umbreld/source/modules/apps/routes.ts",
+        "packages/umbreld/source/modules/apps/app.ts",
+        "packages/umbreld/source/modules/app-gateway/app-gateway.ts",
+        "packages/ui/src/modules/app-store/community-app-store-dialog.tsx",
+        "packages/umbreld/source/modules/test-utilities/fixtures/community-repo/umbrel-app-store.yml",
+        "packages/umbreld/source/modules/test-utilities/fixtures/community-repo/sparkles-hello-world/umbrel-app.yml",
+        "packages/umbreld/source/modules/test-utilities/fixtures/community-repo/sparkles-hello-world/docker-compose.yml"
+      ],
+      "reuse": "AppRepository.readRegistry, AppStore.resolvedApps, native repository and install UI, app_proxy and managed app data.",
+      "excludes": "No external product engineering, forced public access, registry, new distribution channel or assumed private image pulls.",
+      "parent": "P09",
+      "spec": "P09.md#la09-m4",
+      "disposition": "CONDITIONAL",
+      "done": "Install and open Privatica AC by its own name and icon, with authenticated use and persistent product data. Install and open lightweight TAM by its own name and icon, with authenticated use and persistent product data."
+    }
+  ],
+  "molecules": [
+    {
+      "id": "LA01-F1",
+      "title": "Assign and retain a private-by-default address",
+      "done": "The Owner can control the base, copy or reset a unique address and resolve retained names.",
+      "parent": "LA01-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA01-F2",
+      "title": "Publish and withdraw protected applications",
+      "done": "A ready selected route serves authorized browser traffic and closes on withdrawal without disturbing local access.",
+      "parent": "LA01-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA01-F3",
+      "title": "Open an app from its dashboard context",
+      "done": "A permitted user reaches the expected app path or a clear unavailable state.",
+      "parent": "LA01-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA01-F4",
+      "title": "Use a supported authenticated service endpoint",
+      "done": "An eligible service can challenge a native client directly without weakening unrelated browser routes.",
+      "parent": "LA01-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F1",
+      "title": "Use one Owner identity with a private administrative session",
+      "done": "The same account receives effective private administration only on a trusted login and request. Public use remains ordinary across transports.",
+      "parent": "LA02-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F2",
+      "title": "Enroll and suspend household accounts",
+      "done": "The Owner manages a verified provider link, native personal state and access revocation without data loss.",
+      "parent": "LA02-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F3",
+      "title": "Manage household groups from Users",
+      "done": "Real Rauthy groups and derived membership are visible and editable with refresh on access change.",
+      "parent": "LA02-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F4",
+      "title": "Grant application use",
+      "done": "Effective grants match the visible list, gateway, handoff and active connections.",
+      "parent": "LA02-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F5",
+      "title": "Share personal folders with appropriate access",
+      "done": "An authorized member reads or writes exactly as granted while retaining a private Home.",
+      "parent": "LA02-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F6",
+      "title": "Apply the same limits to managed SMB exports",
+      "done": "An enabled protocol user can mount only intended folders with the correct effective mode.",
+      "parent": "LA02-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA02-F7",
+      "title": "Sign in to a compatible installed app with Rauthy",
+      "done": "An authorized user reaches their linked app account through a working supported OIDC setup. Revoked users lose new access.",
+      "parent": "LA02-M4",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F1",
+      "title": "Select an independent local root",
+      "done": "Selected internal media reattach without pool changes, and consumers reject wrong media on a reused path.",
+      "parent": "LA03-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F2",
+      "title": "Use an NFS export in Network",
+      "done": "Private NFS mount, reconnect, mode enforcement and safe removal work beside SMB.",
+      "parent": "LA03-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F3",
+      "title": "Share only the intended storage folder",
+      "done": "The intended account receives its P02 rights on the original verified backing alone.",
+      "parent": "LA03-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F4",
+      "title": "Keep app data and folders on the selected medium",
+      "done": "An eligible app reopens its data and bound folder after restart, or identifies a missing source.",
+      "parent": "LA03-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F5",
+      "title": "Place a VM on selected storage",
+      "done": "A catalog guest boots from its chosen drive and refuses a substituted location.",
+      "parent": "LA03-M4",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F6",
+      "title": "Read and import a remote item",
+      "done": "An account holder browses actual remote content and imports without modifying unrelated files or creating a mirror.",
+      "parent": "LA03-M5",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA03-F7",
+      "title": "Connect Google Drive in normal Files UI",
+      "done": "A permitted account can consent, read and import using the supported read-only connection.",
+      "parent": "LA03-M5",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F1",
+      "title": "Independent native repository",
+      "done": "The owner can reach a separate encrypted destination after restart and reconnect from scratch.",
+      "parent": "LA04-M1",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA04-F2",
+      "title": "S3 repository",
+      "done": "A compatible S3 namespace supports create, protected reconnect and recovery.",
+      "parent": "LA04-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F3",
+      "title": "SFTP repository",
+      "done": "An authenticated trusted SFTP directory supports the same backup lifecycle.",
+      "parent": "LA04-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F4",
+      "title": "Ordinary protected restore point",
+      "done": "Manual and scheduled runs provide verified native and managed identity contents in the selected primary.",
+      "parent": "LA04-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F5",
+      "title": "Matched activation",
+      "done": "Only a coherent supported prepared tree reaches normal startup and login.",
+      "parent": "LA04-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F6",
+      "title": "Recovery to compatible hardware",
+      "done": "The owner can select and recover a complete point and sign in after a normal restart.",
+      "parent": "LA04-M3",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F7",
+      "title": "Selected supplemental data",
+      "done": "A selected backup retains required child snapshots and restores explicitly mapped sources.",
+      "parent": "LA04-M4",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F8",
+      "title": "Direct offline transfer",
+      "done": "The stopped original remains intact and its accounts and data work on the fresh target.",
+      "parent": "LA04-M5",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F9",
+      "title": "Dedicated Mac backup share",
+      "done": "An authorized Mac can back up to selected storage and resume after remount.",
+      "parent": "LA04-M6",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA04-F10",
+      "title": "Independent boot path",
+      "done": "A privileged local path permits return to compatible system software without replacing current data.",
+      "parent": "LA04-M7",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA04-F11",
+      "title": "Stable additional storage targets",
+      "done": "An eligible additional disk remains bound by backing identity across restart and reconnect.",
+      "parent": "LA04-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA05-F1",
+      "title": "Choose persistent physical connections",
+      "done": "Owner sees usable adapters, local-only state and correct link after boot. Selection supports strict forwarding without altering management.",
+      "parent": "LA05-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA05-F2",
+      "title": "Choose an app uplink",
+      "done": "An eligible project takes its configured route and still opens. Unsupported projects retain Default.",
+      "parent": "LA05-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA05-F3",
+      "title": "Choose a VM uplink",
+      "done": "A NAT guest has a selected route independent of bridge mode and other guests.",
+      "parent": "LA05-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA05-F4",
+      "title": "Connect an independent guest",
+      "done": "Guest-native Tailnet access works without host client changes.",
+      "parent": "LA05-M3",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA05-F5",
+      "title": "Apply the single exit selectively if feasible",
+      "done": "Selected eligible workloads alone use the node through the chosen uplink, with no silent fallback.",
+      "parent": "LA05-M3",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA06-F1",
+      "title": "Run full personal Windows and Linux desktops",
+      "done": "Each selected authorized desktop is usable and retains files across a controlled restart with supported resource settings.",
+      "parent": "LA06-M1",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA06-F2",
+      "title": "Open only authorized VM consoles",
+      "done": "Owner administration and isolated member access work through native private display and revocation reaches active managed sessions.",
+      "parent": "LA06-M2",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA06-F3",
+      "title": "Use native clients with full desktop guests",
+      "done": "A compatible client reaches an authorized guest privately with the intended login or sharing behavior.",
+      "parent": "LA06-M3",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA06-F4",
+      "title": "Run a personal Linux Application VM",
+      "done": "An unprivileged user can use a real GUI app in a persistent guest without a full desktop shell.",
+      "parent": "LA06-M3",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA06-F5",
+      "title": "Resume the intended application session",
+      "done": "Browser and native thin clients resume the same running guest application without opening a new instance.",
+      "parent": "LA06-M3",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA06-F6",
+      "title": "Work inside supported guest applications",
+      "done": "Desired compatible apps open their actual projects and preserve user state, including authorized ChatGPT and Codex use.",
+      "parent": "LA06-M3",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA06-F7",
+      "title": "Operate a headless workload independently",
+      "done": "A useful service can start, stop and update without a GUI VM or competing control surface.",
+      "parent": "LA06-M4",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA06-F8",
+      "title": "Manage a portless native package only when necessary",
+      "done": "An actual portless package receives native lifecycle controls without a browser endpoint.",
+      "parent": "LA06-M4",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA06-F9",
+      "title": "Use Zed in a compatible guest",
+      "done": "When graphics and portal conditions hold, the guest editor opens, renders and saves a project.",
+      "parent": "LA06-M3",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA07-F1",
+      "title": "Own mail and PIM available from familiar device clients",
+      "done": "A permitted device sends and receives local mail, synchronizes a calendar and contact, and cannot access an unshared collection. Revoking the selected credential stops new access.",
+      "parent": "LA07-M1",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA07-F2",
+      "title": "An optional browser client opens the existing mailbox",
+      "done": "The correct user opens and replies from the existing mailbox with no administrative exposure.",
+      "parent": "LA07-M1",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA07-F3",
+      "title": "Existing provider accounts available together from native clients",
+      "done": "The native client sees only its linked accounts, sends through the correct identity and reflects mail flags, calendar and contact changes in both directions. Disconnect preserves provider data.",
+      "parent": "LA07-M1",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA07-F4",
+      "title": "Future own-domain sending and receipt through suitable infrastructure",
+      "done": "Own-domain mail arrives and sends with correct authentication and alignment. Unapproved relay and administrative exposure remain denied. Prior routing is recoverable.",
+      "parent": "LA07-M1",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA07-F5",
+      "title": "Personal and shared versioned libraries usable from devices",
+      "done": "A permitted native client saves and retrieves a version, a collaborator sees the intended library and a restricted user cannot write it.",
+      "parent": "LA07-M2",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA07-F6",
+      "title": "Collaborative desktop-browser editing of DOCX, XLSX and PPTX",
+      "done": "Two permitted editors save a common document, a restricted reader cannot edit it and reopening in Seafile shows the persisted version.",
+      "parent": "LA07-M2",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA07-F7",
+      "title": "Video and music available in native players",
+      "done": "An authorized device streams video and music without a dashboard prompt. Its user cannot see a restricted library or alter source media.",
+      "parent": "LA07-M3",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA07-F8",
+      "title": "EPUB and PDF books readable from a selected collection",
+      "done": "An authorized reader opens a sample of each format. An ungranted library stays inaccessible and original files are unmodified.",
+      "parent": "LA07-M3",
+      "disposition": "CONFIGURE"
+    },
+    {
+      "id": "LA07-F9",
+      "title": "Dedicated music client support",
+      "done": "A permitted client streams a track and retains its playlist after restart.",
+      "parent": "LA07-M3",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA07-F10",
+      "title": "Private audiobooks with resumed listening",
+      "done": "The intended user resumes a title from a saved position and unrelated libraries stay private.",
+      "parent": "LA07-M3",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA08-F1",
+      "title": "Use a live console beside native Files",
+      "done": "Distinct VM frames stay independent and interactive without duplicate viewers, lost Files focus or guest shutdown. Native separate and touch modes survive.",
+      "parent": "LA08-M1",
+      "disposition": "DELTA"
+    },
+    {
+      "id": "LA09-F1",
+      "title": "Privatica AC available from the native store",
+      "done": "Install and open Privatica AC by its own name and icon, with authenticated use and persistent product data.",
+      "parent": "LA09-M4",
+      "disposition": "CONDITIONAL"
+    },
+    {
+      "id": "LA09-F2",
+      "title": "lightweight TAM available from the native store",
+      "done": "Install and open lightweight TAM by its own name and icon, with authenticated use and persistent product data.",
+      "parent": "LA09-M4",
+      "disposition": "CONDITIONAL"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "LA01-R1",
+      "sd": "SD-01 §2 · PH-001",
+      "need": "Retain one-label validation and eligible-app conventions.",
+      "disposition": "REUSE",
+      "module": "LA01-M1",
+      "increment": "I1",
+      "work": [],
+      "basis": "PR #1 AppSubdomains validates a DNS base and excludes reserved management IDs.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R2",
+      "sd": "SD-01 §3 Global · PH-002",
+      "need": "Configure one durable base with explicit enablement and deliberate legacy transition.",
+      "disposition": "DELTA",
+      "module": "LA01-M1",
+      "increment": "I1",
+      "work": [
+        "LA01-W1"
+      ],
+      "basis": "LanIngress currently reads the environment at construction. Confirm former publication choices before activating them.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R3",
+      "sd": "SD-01 §3 Per-app",
+      "need": "Assign eligible addresses on install, default publication off, expose edit, reset, copy and conflict handling across reinstall.",
+      "disposition": "DELTA",
+      "module": "LA01-M1",
+      "increment": "I1",
+      "work": [
+        "LA01-W1"
+      ],
+      "basis": "App ID derivation exists. Persistent opt-in, retained label reservations and settings are missing.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R4",
+      "sd": "SD-01 §3 Lifecycle",
+      "need": "Reuse native route candidate discovery, startup convergence, private ports and ordinary lifecycle.",
+      "disposition": "REUSE",
+      "module": "LA01-M2",
+      "increment": "I1",
+      "work": [],
+      "basis": "getAppIngressCandidates, refresh and the ready check already supply the routing boundary. Preserve local proxy choices.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R5",
+      "sd": "SD-01 §3 Authentication",
+      "need": "Keep default public Umbrel login, per-app permission and handoff.",
+      "disposition": "REUSE",
+      "module": "LA01-M2",
+      "increment": "I1",
+      "work": [],
+      "basis": "ensurePublicAppGateway forces auth, AppGateway checks access and app-auth resolves the HTTPS return origin.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R6",
+      "sd": "SD-01 §3 Lifecycle",
+      "need": "Publish only enabled eligible apps, withdraw old connections and honor update, restore and recovery holds.",
+      "disposition": "DELTA",
+      "module": "LA01-M2",
+      "increment": "I1",
+      "work": [
+        "LA01-W2"
+      ],
+      "basis": "Existing publicGateway early return does not track owner setting, alias, mode or login-origin changes.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R7",
+      "sd": "SD-01 §3 Launch",
+      "need": "Supply and consume fresh authorized publicLaunch for the correct destination without port fallback.",
+      "disposition": "DELTA",
+      "module": "LA01-M3",
+      "increment": "I1",
+      "work": [
+        "LA01-W3"
+      ],
+      "basis": "apps.list omits unconfigured projection, useLaunchApp otherwise takes the local fallback and owner-only settings invalidation misses members.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R8",
+      "sd": "SD-01 §§3–4 · PH-018",
+      "need": "Offer explicit service-auth HTTP access for native clients and app-specific canonical endpoints.",
+      "disposition": "DELTA",
+      "module": "LA01-M2",
+      "increment": "I1",
+      "work": [
+        "LA01-W4"
+      ],
+      "basis": "Public path forces interactive login. Derive reviewed capabilities only, preserving local service variables. P07 owns selected integrations and version checks.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA01-R9",
+      "sd": "SD-01 §§1, 4, 7",
+      "need": "Arbitrary external FQDNs, independent DNS/TLS provisioning and universal redirect rewriting.",
+      "disposition": "DEFERRED",
+      "module": "LA01-M1",
+      "increment": null,
+      "work": [],
+      "basis": "The approved boundary is a single wildcard under the existing qualified edge.",
+      "capability": "P01"
+    },
+    {
+      "id": "LA02-R1",
+      "sd": "SD-02 §2 · PH-016",
+      "need": "Preserve the deployed Rauthy service, R2 passkey login and issuer/subject mapping.",
+      "disposition": "REUSE",
+      "module": "LA02-M1",
+      "increment": "I1",
+      "work": [],
+      "basis": "Managed Rauthy 0.38.3, readDashboardOidc and AccountIdentity preserve existing sign-in, MFA and native IDs.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R2",
+      "sd": "SD-02 Owner decision · §§1, 3",
+      "need": "Separate private Owner authority from public ordinary use of the same identity, Home and allowed apps.",
+      "disposition": "DELTA",
+      "module": "LA02-M1",
+      "increment": "I1",
+      "work": [
+        "LA02-W1"
+      ],
+      "basis": "isOwner, authorizeApp and member projections currently rely on account ID alone. Entry and authenticated ceiling must constrain effective access.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R3",
+      "sd": "SD-02 Owner decision · SD-06, SD-09",
+      "need": "Enforce actual path on administrative HTTP/API/WS, private display and MCP access.",
+      "disposition": "DELTA",
+      "module": "LA02-M1",
+      "increment": "I1",
+      "work": [
+        "LA02-W1"
+      ],
+      "basis": "The current WS context carries a principal alone. Target admission and scope decisions must include trusted entry. MCP keeps separate bearer auth.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R4",
+      "sd": "SD-02 P2-01 · §7",
+      "need": "Use the same client and issuer at the two exact registered HTTPS callbacks and resume protected app login.",
+      "disposition": "DELTA",
+      "module": "LA02-M1",
+      "increment": "I1",
+      "work": [
+        "LA02-W2"
+      ],
+      "basis": "Router and binding assume one exact redirect. Preserve strict flow checks and approved legacy binding while adding the second context.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R5",
+      "sd": "SD-02 §§2, 4",
+      "need": "Preserve immutable IDs, native Home layout, explicit deletion and private recovery.",
+      "disposition": "REUSE",
+      "module": "LA02-M2",
+      "increment": "I2",
+      "work": [],
+      "basis": "User.createUser, AccountIdentity and native cleanup already retain individual account state and tombstones.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R6",
+      "sd": "SD-02 §§3–4 · R2-16–18",
+      "need": "Invite, explicitly link, enroll and manage active household users, self-service and sessions.",
+      "disposition": "DELTA",
+      "module": "LA02-M2",
+      "increment": "I2",
+      "work": [
+        "LA02-W3"
+      ],
+      "basis": "Creation is local today and bootstrap is temporary. Bind provider management to the existing Users UI, member records and private operator controls.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R7",
+      "sd": "SD-02 §4",
+      "need": "Enforce disable, restore eligibility and revocation without deleting files.",
+      "disposition": "DELTA",
+      "module": "LA02-M2",
+      "increment": "I2",
+      "work": [
+        "LA02-W3"
+      ],
+      "basis": "Stored status and native revocation primitives exist but admission currently checks existence in multiple paths.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R8",
+      "sd": "SD-02 §§3–4 · R2-25",
+      "need": "Edit provider groups and display effective membership in native Users.",
+      "disposition": "DELTA",
+      "module": "LA02-M2",
+      "increment": "I2",
+      "work": [
+        "LA02-W4"
+      ],
+      "basis": "UsersAccessPanel has injectable actions. The shipped Settings route supplies no ownerAccess.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R9",
+      "sd": "SD-02 §§2–4 · R2-12",
+      "need": "Retain legacy user and all-member permissions and path containment.",
+      "disposition": "REUSE",
+      "module": "LA02-M3",
+      "increment": "I2",
+      "work": [],
+      "basis": "Existing share lists, wildcard semantics, private user roots and held-directory containment remain authoritative for legacy records.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R10",
+      "sd": "SD-02 §§3–4",
+      "need": "Authorize applications for individual and group targets across views, handoffs and connections.",
+      "disposition": "DELTA",
+      "module": "LA02-M3",
+      "increment": "I2",
+      "work": [
+        "LA02-W5"
+      ],
+      "basis": "Current appMemberShares holds direct recipients. Extend effective resolution and the existing access-change sweep.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R11",
+      "sd": "SD-02 §4 · PH-019",
+      "need": "Enforce individual and group RO/RW folder access with private spaces and overlap semantics.",
+      "disposition": "DELTA",
+      "module": "LA02-M3",
+      "increment": "I2",
+      "work": [
+        "LA02-W6"
+      ],
+      "basis": "MemberShares has the access decision interface. Current production grants are RW only. P03 extends storage-specific eligibility.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R12",
+      "sd": "SD-02 §4 · R2-23",
+      "need": "Manage SMB access and selected exports within actual protocol permissions.",
+      "disposition": "DELTA",
+      "module": "LA02-M3",
+      "increment": "I2",
+      "work": [
+        "LA02-W7"
+      ],
+      "basis": "Self-owned shares and credentials exist. The current share template is writable with forced root and lacks derived shared-folder limits.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R13",
+      "sd": "SD-02 §5 · R2-20",
+      "need": "Manage separate owned OIDC clients with exact app callbacks and scope.",
+      "disposition": "DELTA",
+      "module": "LA02-M4",
+      "increment": "I2",
+      "work": [
+        "LA02-W8"
+      ],
+      "basis": "The prepared client only targets immich-web and is not wired to the production app action. Reuse scoped policy readback.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R14",
+      "sd": "SD-02 §§5–7 · PH-016",
+      "need": "Provide actual automatic and manual supported-app sign-in, account linking and lifecycle.",
+      "disposition": "DELTA",
+      "module": "LA02-M4",
+      "increment": "I2",
+      "work": [
+        "LA02-W9"
+      ],
+      "basis": "Manifest support alone does not deliver configuration. Use app-native settings and demonstrate a desired compatible app without selecting a compulsory pilot.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R15",
+      "sd": "SD-02 §5 Native service clients",
+      "need": "Retain gateway-own-login for unsupported apps and independent native protocols.",
+      "disposition": "REUSE",
+      "module": "LA02-M4",
+      "increment": "I2",
+      "work": [],
+      "basis": "Gateway and app login already coexist. P01 handles protected publication and service mode. P07 owns selected client integrations.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA02-R16",
+      "sd": "SD-02 §§1, 5 · R2-21",
+      "need": "Named Immich pilot, default LDAP, universal protocol SSO and enterprise IAM.",
+      "disposition": "DEFERRED",
+      "module": "LA02-M4",
+      "increment": null,
+      "work": [],
+      "basis": "Existing example remains lineage only. Generic supported-app SSO remains active.",
+      "capability": "P02"
+    },
+    {
+      "id": "LA03-R1",
+      "sd": "SD-03 §§2–3",
+      "need": "Keep independent USB storage and supported Files formats",
+      "disposition": "REUSE",
+      "module": "LA03-M1",
+      "increment": "I4",
+      "work": [],
+      "basis": "ExternalStorage already filters USB devices, mounts allowed filesystems, supplies synthetic ownership where needed and coordinates safe removal.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R2",
+      "sd": "SD-03 §§3–5",
+      "need": "Select and revalidate an exact backing for long-lived references",
+      "disposition": "DELTA",
+      "module": "LA03-M1",
+      "increment": "I4",
+      "work": [
+        "LA03-W1"
+      ],
+      "basis": "Files resolves UUID or configured endpoint for subdirectories. Exact root selection, parent identity and live network source verification remain.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R3",
+      "sd": "SD-03 §3",
+      "need": "Attach an eligible independent SATA/NVMe partition without data conversion",
+      "disposition": "DELTA",
+      "module": "LA03-M1",
+      "increment": "I4",
+      "work": [
+        "LA03-W2"
+      ],
+      "basis": "Internal inventory and RAID exist. Files discovery is USB-only and its formatting path shares that filter.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R4",
+      "sd": "SD-03 §5",
+      "need": "Connect existing SMB shares",
+      "disposition": "REUSE",
+      "module": "LA03-M1",
+      "increment": "I4",
+      "work": [],
+      "basis": "NetworkStorage.addShare and its watcher already persist, mount and reconnect CIFS shares with server credentials.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R5",
+      "sd": "SD-03 §5",
+      "need": "Use private NFS client mounts with explicit access mode",
+      "disposition": "DELTA",
+      "module": "LA03-M1",
+      "increment": "I4",
+      "work": [
+        "LA03-W3"
+      ],
+      "basis": "The existing mount implementation and dialog are CIFS-only. The image inventory omits nfs-common.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R6",
+      "sd": "SD-03 §§3,5,8",
+      "need": "Unified storage catalog, automatic storage migration, generalized quotas and NFS exports",
+      "disposition": "DEFERRED",
+      "module": "LA03-M1",
+      "increment": null,
+      "work": [],
+      "basis": "Existing independent mount choices are sufficient. No pooling or automatic selection is authorized.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R7",
+      "sd": "SD-03 §3",
+      "need": "Preserve personal and shared Home access",
+      "disposition": "REUSE",
+      "module": "LA03-M2",
+      "increment": "I4",
+      "work": [],
+      "basis": "Native owner and per-member roots and legacy shared paths already exist. P02 owns the new role and grant behavior.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R8",
+      "sd": "SD-03 §§3,5",
+      "need": "Select a mounted subfolder for user/group RO or RW across Files and eligible SMB",
+      "disposition": "DELTA",
+      "module": "LA03-M2",
+      "increment": "I4",
+      "work": [
+        "LA03-W4"
+      ],
+      "basis": "MemberShares currently restricts External and Network to entire categories. P02 owns permission and Samba enforcement.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R9",
+      "sd": "SD-03 §4",
+      "need": "Move supported data roots to ext4 and mount individual folders",
+      "disposition": "REUSE",
+      "module": "LA03-M3",
+      "increment": "I4",
+      "work": [],
+      "basis": "App.moveDataRoot already coordinates lifecycle for opted-in manifests. Folder Access and advanced mounts already select declared sources and modes.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R10",
+      "sd": "SD-03 §§3–4",
+      "need": "Retain app and eligible service volume choices on verified storage",
+      "disposition": "DELTA",
+      "module": "LA03-M3",
+      "increment": "I4",
+      "work": [
+        "LA03-W5"
+      ],
+      "basis": "Folder and custom mount settings store paths. Extend backing verification through settings, app updates and runtime resolution.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R11",
+      "sd": "SD-03 §4",
+      "need": "Preserve internal VM default and custom image location choice",
+      "disposition": "REUSE",
+      "module": "LA03-M4",
+      "increment": "I4",
+      "work": [],
+      "basis": "Custom image creation accepts diskDirectory and checks writable location and capacity. External disks are excluded from implicit snapshots.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R12",
+      "sd": "SD-03 §4",
+      "need": "Choose verified disk placement for catalog and custom VMs",
+      "disposition": "DELTA",
+      "module": "LA03-M4",
+      "increment": "I4",
+      "work": [
+        "LA03-W6"
+      ],
+      "basis": "Machines.create rejects diskDirectory for osId and machine definitions retain only a path.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R13",
+      "sd": "SD-03 §6",
+      "need": "Preserve per-user provider browsing primitives and one-time or scheduled inbound mirrors",
+      "disposition": "REUSE",
+      "module": "LA03-M5",
+      "increment": "I4",
+      "work": [],
+      "basis": "CloudManager.browse, account queues, create and CloudRclone.sync already cover remote enumeration, protected mirrors and existing providers.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R14",
+      "sd": "SD-03 §§6–7",
+      "need": "Browse actual remote contents, open, download or import a chosen file or folder safely",
+      "disposition": "DELTA",
+      "module": "LA03-M5",
+      "increment": "I4",
+      "work": [
+        "LA03-W7"
+      ],
+      "basis": "CloudAccountListing shows local sync destinations. A sync can delete local files, so import needs distinct semantics.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R15",
+      "sd": "SD-03 §§6–8",
+      "need": "Offer normal Google Drive setup without requiring a mirror",
+      "disposition": "DELTA",
+      "module": "LA03-M5",
+      "increment": "I4",
+      "work": [
+        "LA03-W8"
+      ],
+      "basis": "The provider and read-only OAuth flow exist but the normal wizard marks Google Drive as coming soon.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R16",
+      "sd": "SD-03 §§6–8",
+      "need": "Activate an authorized working Google Drive connection for this fork",
+      "disposition": "CONDITIONAL",
+      "module": "LA03-M5",
+      "increment": "I4",
+      "work": [
+        "LA03-W9"
+      ],
+      "basis": "The permitted client, callback and external consent are unconfirmed. This affects provider activation only.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA03-R17",
+      "sd": "SD-03 §§1,5–8",
+      "need": "Missing two-way sync, S3 as a Files provider and cloud-backed database or VM mounts",
+      "disposition": "DEFERRED",
+      "module": "LA03-M5",
+      "increment": null,
+      "work": [],
+      "basis": "Retain working provider behavior. S3 repositories belong to P04. There is no current writable-cloud requirement.",
+      "capability": "P03"
+    },
+    {
+      "id": "LA04-R1",
+      "sd": "SD-04 §§1–3",
+      "need": "Encrypted native scheduled and manual filesystem backups including mounted NAS",
+      "disposition": "REUSE",
+      "module": "LA04-M1",
+      "increment": "I3",
+      "work": [],
+      "basis": "backupOnInterval, backup, addRepository and repository already implement the baseline. This does not include managed issuer state.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R2",
+      "sd": "SD-04 §3 Targets",
+      "need": "Independent local destination with offline recovery access",
+      "disposition": "CONFIGURE",
+      "module": "LA04-M1",
+      "increment": "I3",
+      "work": [
+        "LA04-W1"
+      ],
+      "basis": "Reuse R1-06 where still applicable. Confirm actual media independence and retain reconnect capability.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R3",
+      "sd": "SD-04 §3 Targets",
+      "need": "Stable filesystem binding including additional eligible local disks",
+      "disposition": "DELTA",
+      "module": "LA04-M1",
+      "increment": "I5",
+      "work": [
+        "LA04-W11"
+      ],
+      "basis": "Existing reconnect uses a virtual pathname. Bind the real filesystem or mounted share, keeping repository compatibility.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R4",
+      "sd": "SD-04 §3 Targets",
+      "need": "S3-compatible repository",
+      "disposition": "DELTA",
+      "module": "LA04-M1",
+      "increment": "I5",
+      "work": [
+        "LA04-W6"
+      ],
+      "basis": "Built-in backend exists. Current filesystem-only setup, sandbox and reconnect need the S3 variant.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R5",
+      "sd": "SD-04 §3 Targets",
+      "need": "Trusted SFTP repository",
+      "disposition": "DELTA",
+      "module": "LA04-M1",
+      "increment": "I5",
+      "work": [
+        "LA04-W13"
+      ],
+      "basis": "Kopia supports SFTP. Current setup lacks remote path, host trust, credential handling and reconnect.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R6",
+      "sd": "SD-04 §2",
+      "need": "Kopia scheduling, database snapshot and machine preparation",
+      "disposition": "REUSE",
+      "module": "LA04-M2",
+      "increment": "I3",
+      "work": [],
+      "basis": "#backup already serializes runs, checks SQLite and uses machine overlays with cleanup.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R7",
+      "sd": "SD-04 §3 Rauthy integration",
+      "need": "One matching native, Rauthy and binding capture for every protected primary",
+      "disposition": "DELTA",
+      "module": "LA04-M2",
+      "increment": "I3",
+      "work": [
+        "LA04-W2",
+        "LA04-W12"
+      ],
+      "basis": "#29 validates an isolated held pair only. Ordinary backups omit the managed external state and do not supply automatic coupling.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R8",
+      "sd": "SD-04 §§2–3",
+      "need": "Exact primary selection and individual Home or application file recovery",
+      "disposition": "REUSE",
+      "module": "LA04-M3",
+      "increment": "I3",
+      "work": [],
+      "basis": "#getSelectedBackup and mountBackup preserve the chosen manifest and Files browsing independently of whole-install eligibility.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R9",
+      "sd": "SD-04 §3 Whole-install restore",
+      "need": "Restore the selected installation including on a new SSD or server",
+      "disposition": "DELTA",
+      "module": "LA04-M3",
+      "increment": "I3",
+      "work": [
+        "LA04-W3",
+        "LA04-W4"
+      ],
+      "basis": "The R2 hold prevents activation. Existing transfer and exchange do not activate matching external identity or report final restart.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R10",
+      "sd": "SD-04 §3 P2-03",
+      "need": "Explicit disks and folders in one retained logical restore point",
+      "disposition": "DELTA",
+      "module": "LA04-M4",
+      "increment": "I5",
+      "work": [
+        "LA04-W7"
+      ],
+      "basis": "One-filesystem primary capture needs separately pinned snapshots and a protected source-to-manifest map.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R11",
+      "sd": "SD-04 §3 P2-03",
+      "need": "Recover opted-in additional data on mapped compatible storage",
+      "disposition": "DELTA",
+      "module": "LA04-M4",
+      "increment": "I5",
+      "work": [
+        "LA04-W8"
+      ],
+      "basis": "Current single-root restore cannot resolve required extra manifests or remap their targets.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R12",
+      "sd": "SD-04 §2",
+      "need": "Non-mutating hardware read, source version and current free-space checks",
+      "disposition": "REUSE",
+      "module": "LA04-M5",
+      "increment": "I5",
+      "work": [],
+      "basis": "#34 and #35 behavior already exists. Existing checks do not qualify the corrected x86 path.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R13",
+      "sd": "SD-04 §3 P2-02",
+      "need": "Direct migration of a cleanly stopped supported current-fork x86/ZFS source",
+      "disposition": "DELTA",
+      "module": "LA04-M5",
+      "increment": "I5",
+      "work": [
+        "LA04-W9"
+      ],
+      "basis": "First-partition marker and Home/Pro eligibility miss the supported source and target. Add positive compatibility and matching issuer transfer.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R14",
+      "sd": "SD-04 §2",
+      "need": "Native Mac-compatible SMB transport",
+      "disposition": "REUSE",
+      "module": "LA04-M6",
+      "increment": "I5",
+      "work": [],
+      "basis": "shareConfig already enables fruit. Retain the existing Mac client and private credentials.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R15",
+      "sd": "SD-04 §3 Time Machine",
+      "need": "Select dedicated storage and optional reported size",
+      "disposition": "DELTA",
+      "module": "LA04-M6",
+      "increment": "I5",
+      "work": [
+        "LA04-W10"
+      ],
+      "basis": "Ordinary shares lack explicit dedicated destination binding and optional limit semantics.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R16",
+      "sd": "SD-00 §3 P04 and EDS-01 I3",
+      "need": "Signed trial, persistent backing checks and native fallback",
+      "disposition": "REUSE",
+      "module": "LA04-M7",
+      "increment": "I3",
+      "work": [],
+      "basis": "The native GRUB trial already stays provisional on recovery. Existing disposable evidence does not establish physical console readiness.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R17",
+      "sd": "SD-04 §3 and EDS-01 I3",
+      "need": "A practical boot and OTA repair route independent of dashboard login",
+      "disposition": "CONFIGURE",
+      "module": "LA04-M7",
+      "increment": "I3",
+      "work": [
+        "LA04-W5"
+      ],
+      "basis": "Configure actual console and compatible independent media access while protecting current data.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R18",
+      "sd": "SD-04 §§1,3",
+      "need": "Historical approval, currentness and automatic rights reconciliation",
+      "disposition": "DEFERRED",
+      "module": "LA04-M3",
+      "increment": null,
+      "work": [],
+      "basis": "Superseded and excluded from this delivery. A selected point supplies its own saved state.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA04-R19",
+      "sd": "SD-04 §3 P2-02",
+      "need": "Arbitrary source formats, live migration and disk imaging",
+      "disposition": "DEFERRED",
+      "module": "LA04-M5",
+      "increment": null,
+      "work": [],
+      "basis": "Only the supported stopped native installation and backup recovery paths apply.",
+      "capability": "P04"
+    },
+    {
+      "id": "LA05-R1",
+      "sd": "SD-05 §1–2",
+      "need": "Keep ordinary Ethernet, USB LAN, Wi-Fi and default networking.",
+      "disposition": "REUSE",
+      "module": "LA05-M1",
+      "increment": "I6",
+      "work": [],
+      "basis": "getNetworkInterfaces reads physical devices and bridge addressing. Wi-Fi connection and wired DHCP/static operations exist. Default workloads need no selectors.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R2",
+      "sd": "SD-05 §1, 3–4",
+      "need": "Name and persist simultaneous physical profiles, including local-only connection and route preference.",
+      "disposition": "DELTA",
+      "module": "LA05-M1",
+      "increment": "I6",
+      "work": [
+        "LA05-W1"
+      ],
+      "basis": "Static schema requires a gateway and DNS. Boot re-creates NM UUIDs. Stable binding, local-only settings and effective state are missing.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R3",
+      "sd": "SD-05 §3–5",
+      "need": "Prevent strict selections leaking via other links, resolver paths or unsupported families on loss and restart.",
+      "disposition": "DELTA",
+      "module": "LA05-M1",
+      "increment": "I6",
+      "work": [
+        "LA05-W1"
+      ],
+      "basis": "Host connection settings alone do not install scoped source policy, terminal denial or reconcile provider state.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R4",
+      "sd": "SD-05 §2–3",
+      "need": "Preserve app gateway, NAT, wired bridge, forwards and existing workload settings.",
+      "disposition": "REUSE",
+      "module": "LA05-M2",
+      "increment": "I6",
+      "work": [],
+      "basis": "resolveAppTarget can inspect Docker networks. buildMachineNetworkXml, clean-traffic, machine leases and native forwarding already exist.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R5",
+      "sd": "SD-05 §1, 3–5",
+      "need": "Let an Owner choose one supported app's outbound profile independently.",
+      "disposition": "DELTA",
+      "module": "LA05-M2",
+      "increment": "I6",
+      "work": [
+        "LA05-W2"
+      ],
+      "basis": "The common external Compose network is shared. Each eligible project's actual traffic needs scoped attachment and lifecycle handling.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R6",
+      "sd": "SD-05 §1, 3–5",
+      "need": "Select a NAT VM uplink independently of wired LAN membership.",
+      "disposition": "DELTA",
+      "module": "LA05-M2",
+      "increment": "I6",
+      "work": [
+        "LA05-W3"
+      ],
+      "basis": "networkMode selects NAT or bridged only. The shared network has one DNS option.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R7",
+      "sd": "SD-05 §1–2, 4",
+      "need": "Retain current host Tailnet access without a host internet tunnel.",
+      "disposition": "REUSE",
+      "module": "LA05-M3",
+      "increment": "I6",
+      "work": [],
+      "basis": "The client owns overlay reachability. getTailscaleBrowserHostname reads metadata and app-subdomains excludes the private app. Preserve the existing authorized path.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R8",
+      "sd": "SD-05 §1, 3, 5",
+      "need": "Use a separate guest Tailnet or exit with a direct underlay.",
+      "disposition": "CONFIGURE",
+      "module": "LA05-M3",
+      "increment": "I6",
+      "work": [
+        "LA05-W4"
+      ],
+      "basis": "Guest OS and direct NAT can host a native client with guest-specific authorization.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R9",
+      "sd": "SD-05 §3–5",
+      "need": "Bind at most one active Umbrel Exit Node to one actual physical profile, including tunnel underlay and explicit local access.",
+      "disposition": "CONDITIONAL",
+      "module": "LA05-M3",
+      "increment": "I6",
+      "work": [
+        "LA05-W5"
+      ],
+      "basis": "Upstream client operates at device scope. Selective, loss-safe routing on the installed host topology is unconfirmed.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA05-R10",
+      "sd": "SD-05 §3, 5",
+      "need": "Multiple managed clients, exit pools, per-app sidecars and remote-device administration.",
+      "disposition": "DEFERRED",
+      "module": "LA05-M3",
+      "increment": null,
+      "work": [],
+      "basis": "Outside the one-client design. A dedicated isolated alternative needs separate topology approval.",
+      "capability": "P05"
+    },
+    {
+      "id": "LA06-R1",
+      "sd": "SD-06 §1–3, 5",
+      "need": "Retain full KVM/libvirt machines, persistence and existing CPU, RAM, disk, USB, network and autostart settings.",
+      "disposition": "REUSE",
+      "module": "LA06-M1",
+      "increment": "I7",
+      "work": [],
+      "basis": "Machine definitions already drive transient domains, disk and settings. Catalog disk placement belongs to LA03-W6 and extra NAT egress selection to LA05-W3.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R2",
+      "sd": "SD-06 §1, 3, 5, 7",
+      "need": "Provide usable full Windows and Linux desktop guests using authorized images.",
+      "disposition": "CONFIGURE",
+      "module": "LA06-M1",
+      "increment": "I7",
+      "work": [
+        "LA06-W1"
+      ],
+      "basis": "Native OS picker and custom image support exist. Guest-specific trusted media, settings, installation and account choices are required.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R3",
+      "sd": "SD-06 §2–4",
+      "need": "Keep authenticated browser console, audio, touch, clipboard and separate fullscreen access.",
+      "disposition": "REUSE",
+      "module": "LA06-M2",
+      "increment": "I7",
+      "work": [],
+      "basis": "MachineDisplay already opens noVNC through native sockets with single-controller supersession. P08 separately owns optional windows.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R4",
+      "sd": "SD-06 §3–4, 7",
+      "need": "Assign machines to individual household users with active session enforcement and private remote access only.",
+      "disposition": "DELTA",
+      "module": "LA06-M2",
+      "increment": "I7",
+      "work": [
+        "LA06-W2"
+      ],
+      "basis": "Existing list, events, machine tickets and actions are owner-oriented. Assignment, scoped display projections, verified remote ingress and revoke-on-change are missing.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R5",
+      "sd": "SD-06 §4",
+      "need": "Offer supported private full-guest RDP and appropriate device redirection.",
+      "disposition": "CONFIGURE",
+      "module": "LA06-M3",
+      "increment": "I7",
+      "work": [
+        "LA06-W3"
+      ],
+      "basis": "Native guest features and client options exist subject to guest edition and private access. Sharing and a separate login differ.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R6",
+      "sd": "SD-06 §1, 3, 5–6",
+      "need": "Run a persistent personal server guest with minimal GUI runtime and normal application sign-in.",
+      "disposition": "CONFIGURE",
+      "module": "LA06-M3",
+      "increment": "I7",
+      "work": [
+        "LA06-W4"
+      ],
+      "basis": "Ubuntu and Debian server profiles provide a base. The display, user session and application dependencies belong in that guest.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R7",
+      "sd": "SD-06 §4, 6–7",
+      "need": "Provide private browser and native Mac, iPad, iPhone and Android thin-client access with same-session reconnect.",
+      "disposition": "CONDITIONAL",
+      "module": "LA06-M3",
+      "increment": "I7",
+      "work": [
+        "LA06-W5"
+      ],
+      "basis": "No source demonstrates one working shared session across the intended display and clients. Guest virtual display continuity must be established.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R8",
+      "sd": "SD-06 §6–7",
+      "need": "Use official ChatGPT and Codex, VS Code, JetBrains IDEs and Antigravity where supported.",
+      "disposition": "CONFIGURE",
+      "module": "LA06-M3",
+      "increment": "I7",
+      "work": [
+        "LA06-W6"
+      ],
+      "basis": "Vendor guest packages exist. Use a compatible desktop if the headless runtime lacks support. Actual guest sign-in and work remain unverified.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R9",
+      "sd": "SD-06 §6–7",
+      "need": "Use Zed when compatible with the guest graphics environment.",
+      "disposition": "CONDITIONAL",
+      "module": "LA06-M3",
+      "increment": "I7",
+      "work": [
+        "LA06-W9"
+      ],
+      "basis": "Vulkan 1.3 and desktop portals in the selected guest have not been established.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R10",
+      "sd": "SD-06 §2, 6",
+      "need": "Retain native Apps/Compose for supported packages.",
+      "disposition": "REUSE",
+      "module": "LA06-M4",
+      "increment": "I7",
+      "work": [],
+      "basis": "AppRepository and Apps already manage package data, installation and lifecycle.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R11",
+      "sd": "SD-06 §6–7",
+      "need": "Run independent headless services without browser or GUI VM dependencies.",
+      "disposition": "CONFIGURE",
+      "module": "LA06-M4",
+      "increment": "I7",
+      "work": [
+        "LA06-W7"
+      ],
+      "basis": "An Owner-managed Compose project can run independently without a new host control surface.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R12",
+      "sd": "SD-06 §2, 6",
+      "need": "Support native lifecycle for a truly portless service if an actual package requires it.",
+      "disposition": "CONDITIONAL",
+      "module": "LA06-M4",
+      "increment": "I7",
+      "work": [
+        "LA06-W8"
+      ],
+      "basis": "Manifest types require a port, while validation is partial. A no-endpoint variant is justified only by a real native package requirement.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA06-R13",
+      "sd": "SD-06 §4, 6",
+      "need": "Separate remote-device platform, host-wide Compose UI, proprietary display clients and VDI.",
+      "disposition": "DEFERRED",
+      "module": "LA06-M3",
+      "increment": null,
+      "work": [],
+      "basis": "Guest-native clients and native Apps cover the accepted boundaries. No new management or display platform.",
+      "capability": "P06"
+    },
+    {
+      "id": "LA07-R1",
+      "sd": "SD-07 §1",
+      "need": "Install and manage normal shared service instances through Apps",
+      "disposition": "REUSE",
+      "module": "LA07-M1",
+      "increment": "I8",
+      "work": [],
+      "basis": "Catalog manifests already supply Stalwart, Seafile, Jellyfin and optional audio packages. Apps exposes per-service settings. Version-specific setup remains below.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R2",
+      "sd": "SD-07 §1, 3",
+      "need": "Keep native app-data placement and explicit folder choices",
+      "disposition": "REUSE",
+      "module": "LA07-M2",
+      "increment": "I8",
+      "work": [],
+      "basis": "Use supported data roots and folder slots. Additional backing checks and supplemental source protection belong to P03 and P04.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R3",
+      "sd": "SD-07 §1–2, 5",
+      "need": "Own mail and PIM available from familiar device clients",
+      "disposition": "CONFIGURE",
+      "module": "LA07-M1",
+      "increment": "I8",
+      "work": [
+        "LA07-W1"
+      ],
+      "basis": "Catalog launcher points to administration and default URLs use local HTTP. Configure the service itself and its separate private protocol endpoints.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R4",
+      "sd": "SD-07 §2",
+      "need": "An optional browser client opens the existing mailbox",
+      "disposition": "CONDITIONAL",
+      "module": "LA07-M1",
+      "increment": "I8",
+      "work": [
+        "LA07-W2"
+      ],
+      "basis": "The catalog snapshot lacks a dedicated app. Bulwark offers native JMAP and OAuth options.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R5",
+      "sd": "SD-07 §2",
+      "need": "Existing provider accounts available together from native clients",
+      "disposition": "CONDITIONAL",
+      "module": "LA07-M1",
+      "increment": "I8",
+      "work": [
+        "LA07-W3"
+      ],
+      "basis": "Browser switching, imports and mailbox sync jobs lack evidence of complete two-way mail and PIM behavior.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R6",
+      "sd": "SD-07 §2",
+      "need": "Future own-domain sending and receipt through suitable infrastructure",
+      "disposition": "CONDITIONAL",
+      "module": "LA07-M1",
+      "increment": "I8",
+      "work": [
+        "LA07-W4"
+      ],
+      "basis": "Current external routing, SMTP eligibility, sender reputation and DNS are unverified. An HTTP reverse proxy provides no SMTP delivery guarantee.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R7",
+      "sd": "SD-07 §1, 3, 5",
+      "need": "Personal and shared versioned libraries usable from devices",
+      "disposition": "CONFIGURE",
+      "module": "LA07-M2",
+      "increment": "I8",
+      "work": [
+        "LA07-W5"
+      ],
+      "basis": "Catalog services and data root exist. Device-facing Seafile and SeaDoc URLs and library grants need real configuration.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R8",
+      "sd": "SD-07 §3, 5",
+      "need": "Collaborative desktop-browser editing of DOCX, XLSX and PPTX",
+      "disposition": "CONFIGURE",
+      "module": "LA07-M2",
+      "increment": "I8",
+      "work": [
+        "LA07-W6"
+      ],
+      "basis": "No standalone package in the inspected catalog. The supported Seafile connector uses Document Server and shared JWT configuration.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R9",
+      "sd": "SD-07 §1, 4–5",
+      "need": "Video and music available in native players",
+      "disposition": "CONFIGURE",
+      "module": "LA07-M3",
+      "increment": "I8",
+      "work": [
+        "LA07-W7"
+      ],
+      "basis": "The catalog already exposes a read-only media slot alongside Downloads. Grant and library configuration are required.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R10",
+      "sd": "SD-07 §1, 4–5",
+      "need": "EPUB and PDF books readable from a selected collection",
+      "disposition": "CONFIGURE",
+      "module": "LA07-M3",
+      "increment": "I8",
+      "work": [
+        "LA07-W8"
+      ],
+      "basis": "A compatible official image and OPDS are available. The catalog snapshot has no dedicated package.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R11",
+      "sd": "SD-07 §4",
+      "need": "Dedicated music client support",
+      "disposition": "CONDITIONAL",
+      "module": "LA07-M3",
+      "increment": "I8",
+      "work": [
+        "LA07-W9"
+      ],
+      "basis": "Navidrome is already packaged. Jellyfin covers the primary music requirement.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R12",
+      "sd": "SD-07 §4",
+      "need": "Private audiobooks with resumed listening",
+      "disposition": "CONDITIONAL",
+      "module": "LA07-M3",
+      "increment": "I8",
+      "work": [
+        "LA07-W10"
+      ],
+      "basis": "Audiobookshelf is packaged with separate audiobook and podcast mounts and metadata.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R13",
+      "sd": "SD-07 §2",
+      "need": "Custom account synchronizer, Thunderbird VM and forced mail migration",
+      "disposition": "DEFERRED",
+      "module": "LA07-M1",
+      "increment": null,
+      "work": [],
+      "basis": "Outside the accepted server-side integration boundary.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R14",
+      "sd": "SD-07 §3",
+      "need": "Paid or additional office suites and mobile-browser editing",
+      "disposition": "DEFERRED",
+      "module": "LA07-M2",
+      "increment": null,
+      "work": [],
+      "basis": "The approved desktop workflow uses ONLYOFFICE Docs Community Edition.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R15",
+      "sd": "SD-07 §4",
+      "need": "Photo portal and automatic media ingestion",
+      "disposition": "DEFERRED",
+      "module": "LA07-M3",
+      "increment": null,
+      "work": [],
+      "basis": "Only explicitly selected library folders are in scope.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA07-R16",
+      "sd": "SD-07 §4",
+      "need": "Standalone remote-control server and central device/user administration",
+      "disposition": "DEFERRED",
+      "module": "LA07-M3",
+      "increment": null,
+      "work": [],
+      "basis": "PH-022 device management is deferred. P06 retains private VM access.",
+      "capability": "P07"
+    },
+    {
+      "id": "LA08-R1",
+      "sd": "SD-08 v1.2 · focused reassessment",
+      "need": "Preserve desktop, Dock, a single routed sheet, normal Machines view and separate full-screen and touch access.",
+      "disposition": "REUSE",
+      "module": "LA08-M1",
+      "increment": "I7",
+      "work": [],
+      "basis": "WindowHost gates non-front slots. Current routes already render MachineDisplay in the card and standalone page. Retain the ordinary navigation and separate-view journey.",
+      "capability": "P08"
+    },
+    {
+      "id": "LA08-R2",
+      "sd": "SD-08 v1.2 · option 2",
+      "need": "Float independent VM consoles beside Files with title, focus, move, resize, minimize, restore, maximize and close.",
+      "disposition": "DELTA",
+      "module": "LA08-M1",
+      "increment": "I7",
+      "work": [
+        "LA08-W1"
+      ],
+      "basis": "MachinesLayout currently switches a single card. MachineConsole focuses unconditionally on reconnect. Transfer ownership and scope input to one active viewer.",
+      "capability": "P08"
+    },
+    {
+      "id": "LA08-R3",
+      "sd": "SD-08 v1.2 · limits",
+      "need": "General system windows, embedded web apps, individual remote GUI windows and persistent desktop layout.",
+      "disposition": "DEFERRED",
+      "module": "LA08-M1",
+      "increment": null,
+      "work": [],
+      "basis": "Option 2 is limited to VM consoles. Standalone app launch and guest clients remain available.",
+      "capability": "P08"
+    },
+    {
+      "id": "LA09-R1",
+      "sd": "SD-09 §1",
+      "need": "Retain Settings, diagnostics, SSH, logs, terminals, notifications and scoped Live Usage",
+      "disposition": "REUSE",
+      "module": "LA09-M1",
+      "increment": "I1",
+      "work": [],
+      "basis": "System and server already expose native diagnostics. CPU, memory and disk include Machines. Hidden workloads fold into Other for members. Preserve those projections across changes.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R2",
+      "sd": "SD-09 §1–2",
+      "need": "Preserve app management, persistent start choice and native VM sizing",
+      "disposition": "REUSE",
+      "module": "LA09-M1",
+      "increment": "I7",
+      "work": [],
+      "basis": "App.shouldAutoStart and Machines.updateSettings persist ordinary choices, including grow-only VM disk behavior. Preserve in every affected increment.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R3",
+      "sd": "SD-09 §2",
+      "need": "Use actual workload evidence and supported settings for any needed optimization",
+      "disposition": "REUSE",
+      "module": "LA09-M1",
+      "increment": "I7",
+      "work": [],
+      "basis": "Existing search toggles, worker exclusions, cgroups, zram and ARC tuning suffice as a starting point. No measured issue warrants a new change.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R4",
+      "sd": "SD-09 §3",
+      "need": "Keep native MCP optional and off by default with labeled tokens and shared grants",
+      "disposition": "REUSE",
+      "module": "LA09-M2",
+      "increment": "I1",
+      "work": [],
+      "basis": "Mcp stores one permission set, checks tokens per operation and resets on backup restore. Disabling alone retains credentials.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R5",
+      "sd": "SD-09 §1, 3",
+      "need": "Restrict owner settings, private resource details and MCP to the intended entry contexts",
+      "disposition": "DELTA",
+      "module": "LA09-M2",
+      "increment": "I1",
+      "work": [
+        "LA02-W1"
+      ],
+      "basis": "MCP independently mounts a bearer router. Include its private-path rule and effective authority for privileged projections in the P02 entry change.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R6",
+      "sd": "SD-09 §4",
+      "need": "Keep signed OTA channels and review upstream changes selectively",
+      "disposition": "REUSE",
+      "module": "LA09-M3",
+      "increment": "I1",
+      "work": [],
+      "basis": "Preserve native checked manifest hash, fork version checks and verified bundle across increments. Boot recovery belongs to P04.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R7",
+      "sd": "SD-09 §5",
+      "need": "Install ready product packages through Community App Stores",
+      "disposition": "REUSE",
+      "module": "LA09-M4",
+      "increment": "I8",
+      "work": [],
+      "basis": "Native store metadata, prefix matching, ordered resolution, launcher, settings and updates can serve distinct packages.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R8",
+      "sd": "SD-09 §5",
+      "need": "Provide a native Privatica AC package with its name and icon",
+      "disposition": "CONDITIONAL",
+      "module": "LA09-M4",
+      "increment": "I8",
+      "work": [
+        "LA09-W1"
+      ],
+      "basis": "A deployable Privatica AC release, package inputs and trusted host access have not been established.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R9",
+      "sd": "SD-09 §5",
+      "need": "Provide a native lightweight TAM package with its name and icon",
+      "disposition": "CONDITIONAL",
+      "module": "LA09-M4",
+      "increment": "I8",
+      "work": [
+        "LA09-W2"
+      ],
+      "basis": "A deployable lightweight TAM release, package inputs and trusted host access have not been established.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R10",
+      "sd": "SD-09 §2, 5",
+      "need": "Separate management platform, runtime replacement, new store or broad optimization campaign",
+      "disposition": "DEFERRED",
+      "module": "LA09-M1",
+      "increment": null,
+      "work": [],
+      "basis": "Retain current stack. Scope fixes only to evidenced workload problems.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R11",
+      "sd": "SD-09 §3",
+      "need": "Per-user or per-token MCP grants and generic policy layer",
+      "disposition": "DEFERRED",
+      "module": "LA09-M2",
+      "increment": null,
+      "work": [],
+      "basis": "Labeled credentials share grants. No isolated member administration is promised.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R12",
+      "sd": "SD-09 §4",
+      "need": "Custom updater",
+      "disposition": "DEFERRED",
+      "module": "LA09-M3",
+      "increment": null,
+      "work": [],
+      "basis": "Preserve signed fork OTA and recovery.",
+      "capability": "P09"
+    },
+    {
+      "id": "LA09-R13",
+      "sd": "SD-09 §5",
+      "need": "Develop other Privatica or TAM products within the fork",
+      "disposition": "DEFERRED",
+      "module": "LA09-M4",
+      "increment": null,
+      "work": [],
+      "basis": "External products provide their own artifacts and support boundaries.",
+      "capability": "P09"
+    }
+  ],
+  "atoms": [
+    {
+      "id": "LA01-W1",
+      "parent": "LA01-F1",
+      "title": "Persist one base and assign stable addresses",
+      "increment": "I1",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Extend the native settings schema, queued edits, assignment resolver and existing owner dialogs. Keep unconfirmed legacy exposure off and reserved aliases distinct from enabled routes.",
+      "deliverable": "Durable base, sparse explicit choices, conflict/readiness view and settings controls.",
+      "accept": "Fresh install shows an assigned private address. Edits reject conflicts, survive restart and matching reinstall, and leave the prior committed choice on write failure.",
+      "evidence": "Extend app-subdomains validation where changed. Inspect one default, rename, reset and conflicting reinstall in Settings.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P01.md#la01-m1"
+    },
+    {
+      "id": "LA01-W2",
+      "parent": "LA01-F2",
+      "title": "Converge protected public routes on actual policy",
+      "increment": "I1",
+      "disposition": "DELTA",
+      "depends": [
+        "LA01-W1"
+      ],
+      "gate": "",
+      "change": "Reconcile public listeners separately from unchanged local muxes, recheck effective state and close affected HTTP/WS sessions on withdrawal. Apply recovery holds before exposure.",
+      "deliverable": "Protected enable/disable and route replacement via existing ingress and gateway.",
+      "accept": "Off denies traffic. Enabled admits the permitted account only. Disable or rename retires old access and sockets, leaving local access intact. Recovery opens no public app.",
+      "evidence": "Use existing ingress/gateway checks and one permitted and denied browser journey with a withdrawal. Reuse normal update evidence for persistence.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P01.md#la01-m2"
+    },
+    {
+      "id": "LA01-W3",
+      "parent": "LA01-F3",
+      "title": "Open only the authorized destination for this dashboard",
+      "increment": "I1",
+      "disposition": "DELTA",
+      "depends": [
+        "LA01-W2",
+        "LA02-W1"
+      ],
+      "gate": "",
+      "change": "Use scoped launch metadata, positive entry context and per-account invalidation in apps.list, AppsProvider and the existing launch hook.",
+      "deliverable": "Correct tile and dialog launch for public and local callers.",
+      "accept": "A permitted public launch retains path and query without port. Missing metadata is unavailable. The same app remains usable through its native local path.",
+      "evidence": "Open one tile after changing the address as Owner and as a granted user. Check the unavailable state and local launch.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P01.md#la01-m3"
+    },
+    {
+      "id": "LA01-W4",
+      "parent": "LA01-F4",
+      "title": "Support explicit native service authentication on qualified endpoints",
+      "increment": "I1",
+      "disposition": "DELTA",
+      "depends": [
+        "LA01-W2"
+      ],
+      "gate": "",
+      "change": "Bind a reviewed service integration to the intended listener and explicit Owner choice. Preserve service HTTP/WS authentication, challenge semantics and app-specific URL inputs.",
+      "deliverable": "Gated service mode with native challenge and incompatible-mode hold.",
+      "accept": "A supported client authenticates to its service without a dashboard redirect. Missing service permission denies access. An unqualified profile cannot turn off protection.",
+      "evidence": "Check a representative qualified service request and denial during applicable integration. Record missing installed version, client or edge separately.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P01.md#la01-m2"
+    },
+    {
+      "id": "LA02-W1",
+      "parent": "LA02-F1",
+      "title": "Constrain account sessions by verified entry",
+      "increment": "I1",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Bind session ceilings and server-verified transport to the actual request across HTTP, tRPC, WS, file APIs, app access, events, usage and MCP. Add explicit ordinary Owner launch targets in native grants.",
+      "deliverable": "Single-account ordinary and private views with enforced decisions and preserved recovery.",
+      "accept": "The same Owner retains personal data and a granted app but cannot administer over the public path. A private entry cannot upgrade a public session. MCP and remote display stay private.",
+      "evidence": "Use focused existing Auth and WS checks and one private/public Owner journey covering a management operation, a denied socket and private recovery.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m1"
+    },
+    {
+      "id": "LA02-W2",
+      "parent": "LA02-F1",
+      "title": "Support the two exact dashboard OIDC entries",
+      "increment": "I1",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W1"
+      ],
+      "gate": "",
+      "change": "Validate the approved pair in the protected binding and provider client. Tie entry to state, callback, exchange, completion and a scoped app return while preserving legacy sign-in.",
+      "deliverable": "One client at two approved callbacks with unchanged linked account, issuer and factors.",
+      "accept": "Both origins reach the same profile and Home with distinct rights. A changed context cannot complete the flow. A protected link returns to its permitted app.",
+      "evidence": "Extend dashboard-oidc and browser flow checks. Confirm trusted TLS and issuer reachability on the intended paths during acceptance.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m1"
+    },
+    {
+      "id": "LA02-W3",
+      "parent": "LA02-F2",
+      "title": "Provision linked members and enforce account lifecycle",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W1"
+      ],
+      "gate": "",
+      "change": "Use private Users operations and scoped Rauthy user/session management. Integrate pending enrollment, explicit proof, status checks, revocation and retries with native accounts and Homes. Establish only the needed user and session operations in the shared management binding.",
+      "deliverable": "Working invite, self-service link, status, session and disable/reactivate controls.",
+      "accept": "An enrolled member signs in with a private Home. Disable denies new access and invalidates active sessions while retaining files. Provider failure leaves incomplete changes visible and denied.",
+      "evidence": "Exercise one enrollment and disable using existing account and session checks. Distinguish missing enrollment delivery or private management binding from implementation status.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m2"
+    },
+    {
+      "id": "LA02-W4",
+      "parent": "LA02-F3",
+      "title": "Connect household group actions to Rauthy",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W3"
+      ],
+      "gate": "",
+      "change": "Wire the existing ownerAccess state and group actions to provider group IDs, membership update and readback. Invalidate affected native access without a group roster copy.",
+      "deliverable": "Live group editor and effective membership projection for linked users.",
+      "accept": "A renamed group retains its ID. Membership removal invalidates derived rights. Unconfirmed membership supplies no group grant.",
+      "evidence": "Use one create, add and remove flow in Users with provider readback and native refresh, including an unavailable membership result.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m2"
+    },
+    {
+      "id": "LA02-W5",
+      "parent": "LA02-F4",
+      "title": "Resolve application grants at list and gateway boundaries",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W4"
+      ],
+      "gate": "",
+      "change": "Extend native grant rows, editing, strict decoding, list, state, handoff and socket checks for group and account launch rights.",
+      "deliverable": "Consistent application sharing through Users and the app dialog.",
+      "accept": "A granted member opens the listed application. Removing access withdraws launch and affected connections without changing publication or unrelated direct access.",
+      "evidence": "Exercise one group grant, actual protected launch and removal with an active app connection. Reuse app-sharing and gateway checks.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m3"
+    },
+    {
+      "id": "LA02-W6",
+      "parent": "LA02-F5",
+      "title": "Apply read-only and writable folder grants throughout Files",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W4"
+      ],
+      "gate": "",
+      "change": "Add typed targets to the native path rows and strict reader. Resolve deepest grants at discovery, operation, HTTP, transfer and revocation boundaries. Wire both existing editors. Route ordinary Owner share access through effective-scope checks and isolate caches from private administration.",
+      "deliverable": "Personal and shared folder access with one enforced RO/RW result.",
+      "accept": "A recipient lists and downloads an RO folder but cannot change it directly or via ancestor operations. RW allows a supported write. Losing access updates views and active transfers.",
+      "evidence": "Use files.shared-access and member-shares cases plus one real RO to RW to revoked folder journey. Check one nested limit.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m3"
+    },
+    {
+      "id": "LA02-W7",
+      "parent": "LA02-F6",
+      "title": "Constrain managed Samba exports to actual folder rights",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W6"
+      ],
+      "gate": "",
+      "change": "Derive per-user exports for opted-in eligible grants in the Samba apply queue. Reconcile credentials, path availability, downgrade, close and failure handling.",
+      "deliverable": "Protocol-level RO/RW and reliable withdrawal without duplicate grants.",
+      "accept": "A native client can mount the intended share, cannot write through an RO export, can write with RW and loses the open share on withdrawal.",
+      "evidence": "Reuse samba-multi-user coverage and a representative authenticated mount with permission change. Record any unavailable native client.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m3"
+    },
+    {
+      "id": "LA02-W8",
+      "parent": "LA02-F7",
+      "title": "Manage scoped OIDC clients for installed applications",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W1"
+      ],
+      "gate": "",
+      "change": "Extend the existing SSO schema and scoped provider calls for reviewed callbacks, minimum scopes, protected credentials, ownership checks and safe retry. Accept verified private endpoints too. Initialize only the client permissions of the shared management binding when landing first.",
+      "deliverable": "Owner-only registration and configuration readback for an installed application client.",
+      "accept": "Explicit enable creates only the intended client. Retry keeps it stable. Mismatched ownership or unsupported policy holds activation. Ordinary launch registers nothing.",
+      "evidence": "Reuse app-sso cases and read back one exact client on the pinned provider. No secret values in evidence.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m4"
+    },
+    {
+      "id": "LA02-W9",
+      "parent": "LA02-F7",
+      "title": "Deliver working native OIDC sign-in and lifecycle",
+      "increment": "I2",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W8",
+        "LA02-W5"
+      ],
+      "gate": "",
+      "change": "Wire automatic manifest configuration and private manual setup to App Settings. Bind authorized accounts, preserve data, enforce service permissions and retire disabled or changed registrations.",
+      "deliverable": "Usable application sign-in, activation status and app-native logout/revocation boundaries.",
+      "accept": "A linked user enters a compatible installed app without repeating login, sees the intended account and loses new access after revocation. An incompatible app retains its own login.",
+      "evidence": "Use one already desired compatible app, an allowed and denied login and one lifecycle change. If no compatible installation is available leave actual SSO acceptance open.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P02.md#la02-m4"
+    },
+    {
+      "id": "LA03-W1",
+      "parent": "LA03-F1",
+      "title": "Resolve managed roots by verified backing",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Extend native Files DestinationRef checks to exact mounted roots for applicable callers, parent identity and actual mounted sources. Preserve strict legacy and mirror validation.",
+      "deliverable": "Common resolver and compatible readers used by Files and existing destination consumers.",
+      "accept": "A correct target resolves after reconnect. A stale directory, duplicate UUID or wrong mounted endpoint never receives data.",
+      "evidence": "Exercise existing cloud-external and storage checks with one missing or substituted target.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m1"
+    },
+    {
+      "id": "LA03-W2",
+      "parent": "LA03-F1",
+      "title": "Attach and safely detach selected internal storage",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Add private Storage Manager selection, native FileStore preference and fixed-partition mount path with system, RAID, reservation and consumer interlocks.",
+      "deliverable": "A separately managed additional drive in Files across restarts without expanding format eligibility.",
+      "accept": "A populated eligible partition survives attach, restart and detach. Busy or reserved media are refused and the pool stays unchanged.",
+      "evidence": "Reuse external-storage integration checks and one disposable preformatted volume with a known file. No production formatting.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m1"
+    },
+    {
+      "id": "LA03-W3",
+      "parent": "LA03-F2",
+      "title": "Connect a private NFS export through Files",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Add the NFS branch to NetworkStorage, signed-in administrator dialog and native OS client dependency. Keep legacy SMB records and recovery entry intact.",
+      "deliverable": "Manual private NFS mount with endpoint binding, mode, native reconnect and removal.",
+      "accept": "An eligible export reappears after reconnect, enforces RO or effective RW and releases safely without affecting SMB.",
+      "evidence": "Reuse network-storage-lifecycle coverage and mount one representative authorized export on a client-capable image.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m1"
+    },
+    {
+      "id": "LA03-W4",
+      "parent": "LA03-F3",
+      "title": "Bind nested share grants to mounted folders",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1",
+        "LA02-W6"
+      ],
+      "gate": "",
+      "change": "Extend Files sharing eligibility, grant backing fields, discovery, preflight and mount invalidation. Supply P02 authorization and Samba with only verified paths.",
+      "deliverable": "Per-folder selection on mounted drives and shares with consistent visibility and access.",
+      "accept": "A recipient sees only permitted content, effective write mode is respected, and changing the medium removes access. Legacy category grants retain their intent.",
+      "evidence": "Use member-shares checks and one RO then RW folder journey. Check the same scope through SMB when LA02-W7 is integrated.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m2"
+    },
+    {
+      "id": "LA03-W5",
+      "parent": "LA03-F4",
+      "title": "Bind app settings and data moves to selected storage",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Carry backing fields through App settings, data-root checks, startup and move recovery. Reuse existing selectors and lifecycle on all eligible media.",
+      "deliverable": "Persistent, validated app source choices with actionable missing storage status.",
+      "accept": "A compatible app resumes with its selected ext4 data and folder mode after restart. Wrong backing blocks use without fallback.",
+      "evidence": "Reuse app-settings checks and one supported data move with a read-only mount. Include fixed media when LA03-W2 is integrated.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m3"
+    },
+    {
+      "id": "LA03-W6",
+      "parent": "LA03-F5",
+      "title": "Extend native VM disk selection to catalog guests",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Pass diskDirectory independently of custom firmware. Bind new machine definitions to verified storage, validate both staging and disk space, and guard lifecycle operations.",
+      "deliverable": "One native picker and verified disk path for eligible catalog and custom guests.",
+      "accept": "A catalog VM boots with its selected disk, blocks busy detach and reports unavailable after substitution. Original media restores access.",
+      "evidence": "Use machine-store and existing Machines creation checks with a representative disposable guest. Observe actual disk location.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m4"
+    },
+    {
+      "id": "LA03-W7",
+      "parent": "LA03-F6",
+      "title": "Read and import remote content without mirroring",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Expose remote listing beside local mirrors and selected-file delivery. Use existing account authorization and queues for non-destructive Rclone transfer to an authorized held directory.",
+      "deliverable": "Remote open/download and one-shot file or folder import in Files.",
+      "accept": "The user can read a remote-only item, import it and retry without replacing local content, writing remotely or creating a mirror. Other accounts cannot read it.",
+      "evidence": "Reuse Cloud multi-user and WebDAV fixtures, check one collision and one existing mirror against an account-scoped import.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m5"
+    },
+    {
+      "id": "LA03-W8",
+      "parent": "LA03-F7",
+      "title": "Enable the ordinary Google Drive connection flow",
+      "increment": "I4",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Expose configured Google Drive through the existing wizard and account listing, preserving PKCE, read-only scopes, reauthorization and provider error handling.",
+      "deliverable": "Normal setup without hidden interaction or mandatory mirror.",
+      "accept": "The wizard starts the configured flow, handles cancellation and permits consent completion without creating a sync. Missing configuration leaves other providers available.",
+      "evidence": "Use existing use-cloud-oauth and cloud-auth checks. A simulated provider cannot close LA03-W9.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m5"
+    },
+    {
+      "id": "LA03-W9",
+      "parent": "LA03-F7",
+      "title": "Activate an authorized read-only Google Drive client",
+      "increment": "I4",
+      "disposition": "CONDITIONAL",
+      "depends": [
+        "LA03-W7",
+        "LA03-W8"
+      ],
+      "gate": "Confirm a permitted client for this fork with Drive API, exact supported redirect, eligible account and read-only consent. Keep this provider unavailable if no such configuration exists.",
+      "change": "Apply the authorized provider settings to the existing CloudAuth flow and connect one permitted account without replacing unrelated provider settings.",
+      "deliverable": "A usable personal Google Drive connection in Files.",
+      "accept": "The intended account consents, browses, downloads and imports a file without remote writes or unrelated local deletion.",
+      "evidence": "Record the actual normal connection and read-only result without credentials, codes or private content.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P03.md#la03-m5"
+    },
+    {
+      "id": "LA04-W1",
+      "parent": "LA04-F1",
+      "title": "Retain or configure an independent local Kopia destination",
+      "increment": "I3",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Use native Files and Backups to bind an eligible independent drive. Keep existing encryption and repository compatibility. Preserve accepted setup where unchanged.",
+      "deliverable": "An accessible independent destination with private reconnect material in owner custody.",
+      "accept": "A representative saved file is recoverable separately after reconnect without relying on the old host.",
+      "evidence": "Reuse applicable R1-06 evidence or reconnect on an authorized disposable target and compare a representative file.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m1"
+    },
+    {
+      "id": "LA04-W2",
+      "parent": "LA04-F4",
+      "title": "Prepare a matched native and managed identity payload",
+      "increment": "I3",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Extend #29 private checks for an immediate native Hiqlite checkpoint, held store bytes, protected binding and issuer material under a short bounded consistency window.",
+      "deliverable": "Validated temporary identity payload and exact native store input usable by both transfer paths.",
+      "accept": "A linked household identity resolves coherently. A stale or ambiguous checkpoint cannot produce a managed payload and holds are released.",
+      "evidence": "Use the packaged issuer on a disposable instance and compare saved subject and grant bindings, then withhold a required checkpoint.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m2"
+    },
+    {
+      "id": "LA04-W3",
+      "parent": "LA04-F5",
+      "title": "Activate only matching installation and issuer state",
+      "increment": "I3",
+      "disposition": "DELTA",
+      "depends": [
+        "LA04-W2"
+      ],
+      "gate": "",
+      "change": "Apply verified staged issuer material and native state under the existing startup checks. Preserve displaced data, strict resource validation, fresh sessions and ordered first-start cleanup.",
+      "deliverable": "A shared first-boot activation path for a supported prepared transfer with explicit failure handling.",
+      "accept": "Selected accounts can sign in afresh after restart. An interrupted or mismatched exchange stays held with both previous trees preserved.",
+      "evidence": "Adapt the existing import-activation scenario for a matched disposable identity and one interrupted transition. Reuse its success in both transfers.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m3"
+    },
+    {
+      "id": "LA04-W4",
+      "parent": "LA04-F6",
+      "title": "Recover one selected primary through onboarding or Settings",
+      "increment": "I3",
+      "disposition": "DELTA",
+      "depends": [
+        "LA04-W3",
+        "LA04-W12"
+      ],
+      "gate": "",
+      "change": "Consume the chosen repository and snapshot only. Show saved access and coverage, preserve capacity and exact selection checks, stage owned data and invoke matched activation.",
+      "deliverable": "A complete-backup recovery journey on a compatible target with truthful transfer and restart status.",
+      "accept": "Fresh reconnect and selection restore the expected account, grants, application data and Home after ordinary restart. Missing identity prevents complete recovery without losing individual file access. Reject any unsupported required supplemental set, including when W8 is absent.",
+      "evidence": "Recover one selected point on a disposable target and compare one granted and one denied resource. Retain the native selection regression checks.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m3"
+    },
+    {
+      "id": "LA04-W5",
+      "parent": "LA04-F10",
+      "title": "Establish independent local boot and OTA repair access",
+      "increment": "I3",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Use the existing local privileged console, compatible trusted recovery media and known boot groups. Preserve signed installation, return to a compatible system slot or repair forward with data held.",
+      "deliverable": "An available owner recovery route outside normal dashboard and IdP operation.",
+      "accept": "A provisional failure leaves a compatible boot path. The current owner, data and Docker state survive without reverting an older backup.",
+      "evidence": "Reuse prior native-trial evidence and confirm actual local access and compatible media non-destructively when the target is available.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m7"
+    },
+    {
+      "id": "LA04-W6",
+      "parent": "LA04-F2",
+      "title": "Add native S3 create and reconnect",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Support the S3 variant of the shared Backups target contract with verified TLS, protected provider credentials, remote-only sandbox network access and existing repository operations.",
+      "deliverable": "A usable S3-compatible encrypted target through normal backup and onboarding flows.",
+      "accept": "The owner can create, back up and recover a file after independent reconnect. Invalid provider access never replaces a working association.",
+      "evidence": "With authorized S3 access demonstrate one full repository round trip and a redacted connection refusal.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m1"
+    },
+    {
+      "id": "LA04-W7",
+      "parent": "LA04-F7",
+      "title": "Retain selected additional sources with the primary",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [
+        "LA04-W12",
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Add opt-in stable root selection, same-repository pinned child snapshots, protected primary coverage metadata and removal of proven orphan pins during maintenance. Bind external VM disks only under a verified stopped-machine hold. Filter auxiliary IDs from history and reject them on direct installation selection.",
+      "deliverable": "One composable primary carrying exact supplemental source IDs and explicit exclusions.",
+      "accept": "A selected root is retained with its primary, unrelated media stay out and a failed required capture cannot appear complete. No live external disk is silently copied and a child ID cannot initiate full restore.",
+      "evidence": "Capture one opted-in root and one excluded neighbor. Inspect exact child retention and managed-pin cleanup after the disposable parent expires.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m4"
+    },
+    {
+      "id": "LA04-W8",
+      "parent": "LA04-F7",
+      "title": "Recover the exact recorded extra roots",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [
+        "LA04-W4",
+        "LA04-W7"
+      ],
+      "gate": "",
+      "change": "Resolve each child from the chosen primary. Check mapping, aggregate space and stage each root on its verified destination before activation. Preserve available file copies when a required root is absent.",
+      "deliverable": "A complete selected-set restore with explicit remapping for missing or different media.",
+      "accept": "The intended extra folder is usable on the selected target. A missing child or changed mount prevents whole-install success without choosing a later snapshot.",
+      "evidence": "Extend the same disposable restore journey with one moved destination and one missing child.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m4"
+    },
+    {
+      "id": "LA04-W9",
+      "parent": "LA04-F8",
+      "title": "Migrate the supported stopped x86/ZFS installation directly",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [
+        "LA04-W3"
+      ],
+      "gate": "",
+      "change": "Extend discovery, Settings eligibility, target checks and sandboxed copy for one explicit private read-only source. Obtain the corresponding checkpoint from clean stopped state and activate via the shared path.",
+      "deliverable": "An offline Migration Assistant flow for the current fork on compatible fresh hardware.",
+      "accept": "The original remains intact. The migrated account, issuer, applications and Home work after restart. Ambiguous source or inadequate capacity prevents transfer.",
+      "evidence": "Use one supported clean stopped source and compatible disposable target when available, verifying source preservation and restored access.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m5"
+    },
+    {
+      "id": "LA04-W10",
+      "parent": "LA04-F9",
+      "title": "Expose a dedicated private Time Machine share",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Extend Samba share selection for a scoped writable destination and optional fruit size. Recheck grants and storage before export and omit client backups from routine Kopia by default.",
+      "deliverable": "One authenticated Mac backup destination managed in native share settings.",
+      "accept": "An authorized Mac writes and resumes backups. Missing media or revoked write access removes the usable export without disturbing other shares.",
+      "evidence": "Use a representative Mac backup and remount on supported storage. Confirm the dedicated folder stays outside routine coverage. For a managed member destination also apply LA02-W7.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m6"
+    },
+    {
+      "id": "LA04-W11",
+      "parent": "LA04-F11",
+      "title": "Bind repository paths to real mounted storage",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [
+        "LA03-W1"
+      ],
+      "gate": "",
+      "change": "Add the stable P03 parent reference to existing filesystem targets. Support eligible independent internal media and retain legacy IDs after confirmed binding.",
+      "deliverable": "A restart-safe target selection using verified storage identity.",
+      "accept": "A supported additional drive reconnects after restart. Another disk with the same label receives no writes.",
+      "evidence": "Choose one eligible mounted drive and observe reconnect and missing-target handling through native Backups.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m1"
+    },
+    {
+      "id": "LA04-W12",
+      "parent": "LA04-F4",
+      "title": "Integrate managed recovery material in ordinary primary backups",
+      "increment": "I3",
+      "disposition": "DELTA",
+      "depends": [
+        "LA04-W2"
+      ],
+      "gate": "",
+      "change": "Compose held store input and protected payload with native SQLite, Home, supported application and VM preparation. Record and verify the resulting manifest before success.",
+      "deliverable": "Manual and scheduled encrypted primary snapshots with accurate managed recovery eligibility.",
+      "accept": "Both callers use the same path. Exact selected readback matches saved identities and native contents. A partial run stays incomplete and releases its resources.",
+      "evidence": "Use existing scheduled, database and machine backup checks plus one real managed primary and readback. Share this point with selected recovery.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m2"
+    },
+    {
+      "id": "LA04-W13",
+      "parent": "LA04-F3",
+      "title": "Add native SFTP create and reconnect",
+      "increment": "I5",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Support the SFTP variant of the shared Backups target contract with protected key material, known-host checks and remote-only sandbox network access.",
+      "deliverable": "A usable SFTP encrypted target through normal backup and onboarding flows.",
+      "accept": "The owner can create, back up and recover after fresh reconnect. Changed host trust stops connection without weakening verification.",
+      "evidence": "With an authorized SFTP destination demonstrate one full round trip and rejection of changed server identity.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P04.md#la04-m1"
+    },
+    {
+      "id": "LA05-W1",
+      "parent": "LA05-F1",
+      "title": "Extend Advanced Network with durable profiles and scoped direct routing",
+      "increment": "I6",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Reconcile confirmed wired, USB and Wi-Fi bindings and local-only settings with boot restore. Derive guarded per-source routes and strict family/DNS status for consumers.",
+      "deliverable": "Owner settings, usable link status and source-scoped apply/revert path in existing networking.",
+      "accept": "Replug and boot recover the same adapter. A missing link is unavailable, local-only has no upstream, management stays reachable and an unconfirmed edit rolls back.",
+      "evidence": "Use static-ip and static-ip-rollback checks plus one representative multi-link change. Confirm strict source behavior with the first consumer.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P05.md#la05-m1"
+    },
+    {
+      "id": "LA05-W2",
+      "parent": "LA05-F2",
+      "title": "Route supported app projects on their selected connection",
+      "increment": "I6",
+      "disposition": "DELTA",
+      "depends": [
+        "LA05-W1"
+      ],
+      "gate": "",
+      "change": "Extend App settings and generated Compose activation to isolate eligible project traffic, check DNS and hold unsupported or missing strict paths.",
+      "deliverable": "App selector and lifecycle-bound bridge, policy and effective status.",
+      "accept": "One selected app uses its uplink through recreation, still opens via its authorized address, and cannot use Default on link loss. An unrelated workload remains direct.",
+      "evidence": "Inspect effective Compose and route on one eligible app, including observed DNS and loss alongside a direct peer.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P05.md#la05-m2"
+    },
+    {
+      "id": "LA05-W3",
+      "parent": "LA05-F3",
+      "title": "Bind NAT machines to physical profiles",
+      "increment": "I6",
+      "disposition": "DELTA",
+      "depends": [
+        "LA05-W1"
+      ],
+      "gate": "",
+      "change": "Extend machine create/settings and definitions, reconcile per-lease routing and DNS with libvirt before activation, keep wired bridge distinct.",
+      "deliverable": "Persisted NAT selection and effective route in Machines.",
+      "accept": "One guest follows its uplink and remains isolated on loss. Default guest, console and existing forwards remain usable.",
+      "evidence": "Use machine-network and relevant Machines checks plus one selected guest start, effective route and DNS observation.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P05.md#la05-m2"
+    },
+    {
+      "id": "LA05-W4",
+      "parent": "LA05-F4",
+      "title": "Connect a VM to its own Tailnet over a direct connection",
+      "increment": "I6",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Configure a supported client in an existing direct guest using guest-controlled sign-in and routing. Leave the host client untouched.",
+      "deliverable": "Independent guest-private path on Default or direct physical networking.",
+      "accept": "An authorized guest reaches its intended peer. Changing its connection leaves host Tailnet and default egress unchanged.",
+      "evidence": "With permission and an available VM, observe the guest peer and host management side by side. Record only non-sensitive results.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P05.md#la05-m3"
+    },
+    {
+      "id": "LA05-W5",
+      "parent": "LA05-F5",
+      "title": "Scope the existing active exit to a single physical profile",
+      "increment": "I6",
+      "disposition": "CONDITIONAL",
+      "depends": [
+        "LA05-W1"
+      ],
+      "gate": "Confirm one installed client can preserve host/private routes, constrain the tunnel transport, DNS and families, and prevent fallback through loss or refresh. Otherwise keep unavailable pending a topology decision.",
+      "change": "Apply the physical association and explicit local exception through existing Settings and client-owned node state for eligible attached consumers only.",
+      "deliverable": "One optional profile binding and scoped exit behavior, using an available app or VM attachment.",
+      "accept": "Selected workload uses the exit and its designated physical transport. Direct peer, management and guest VPN remain direct. Exit loss blocks only assigned internet traffic.",
+      "evidence": "Observe one eligible LA05-W2 or LA05-W3 consumer with a direct peer, management, effective DNS, underlay and node loss. No host-wide trial on the live installation.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P05.md#la05-m3"
+    },
+    {
+      "id": "LA06-W1",
+      "parent": "LA06-F1",
+      "title": "Configure full desktop guests in Machines",
+      "increment": "I7",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Use supported Windows and Linux desktop media with native CPU, memory, storage, NAT or wired bridge choices and guest sign-in. Preserve existing machine lifecycle.",
+      "deliverable": "Individually usable licensed Windows and Linux desktop guests in native Machines.",
+      "accept": "Each chosen guest boots, accepts private noVNC input and preserves installed software and a saved user file through controlled restart.",
+      "evidence": "Observe the native install and one saved-file round trip per delivered OS on compatible hardware. Unavailable media or capacity hold only that guest.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m1"
+    },
+    {
+      "id": "LA06-W2",
+      "parent": "LA06-F2",
+      "title": "Enforce private account-scoped machine display access",
+      "increment": "I7",
+      "disposition": "DELTA",
+      "depends": [
+        "LA02-W1"
+      ],
+      "gate": "",
+      "change": "Persist optional native member assignment, filter list and events, restrict display reads and bind ticket, upgrade, audio and console to the authorized machine. Terminate managed access on revoke.",
+      "deliverable": "Owner assignment control and scoped member Machines view with server-enforced display lifecycle.",
+      "accept": "An assigned member uses only their running machine. Another machine, administration and public entry are denied. Revocation ends managed audio and display without deleting data.",
+      "evidence": "Use relevant machine-store and session checks plus an assigned private console journey with revoke and denied access.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m2"
+    },
+    {
+      "id": "LA06-W3",
+      "parent": "LA06-F3",
+      "title": "Configure a private native desktop client path",
+      "increment": "I7",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "On a compatible existing desktop guest, restrict native RDP to authorized Tailnet reachability and guest sign-in. Select sharing or login deliberately and scope redirection.",
+      "deliverable": "Usable private remote desktop on a supported guest and intended device.",
+      "accept": "The client connects with the permitted guest account, opens the intended session and retains no public display listener.",
+      "evidence": "Demonstrate one real guest/client interaction with private reachability and the selected redirection. Use an existing guest path or LA05-W4.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m3"
+    },
+    {
+      "id": "LA06-W4",
+      "parent": "LA06-F4",
+      "title": "Prepare a personal Linux Application VM",
+      "increment": "I7",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Configure a persistent Machines server guest and a minimal unprivileged X11-capable session with the libraries, user bus and dialogs needed by one desired app.",
+      "deliverable": "Personal guest able to launch a selected graphical app without a full desktop session manager.",
+      "accept": "The user can open and use the app in the guest, close the viewer without stopping the VM, and recover saved data after normal restart.",
+      "evidence": "Use one actual compatible application through a private guest display. Do not equate guest launch with thin-client acceptance.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m3"
+    },
+    {
+      "id": "LA06-W5",
+      "parent": "LA06-F5",
+      "title": "Enable private browser and native thin-client continuity",
+      "increment": "I7",
+      "disposition": "CONDITIONAL",
+      "depends": [
+        "LA06-W4"
+      ],
+      "gate": "Select a maintained client and display combination only when it can resume the same desired app session with usable touch, keyboard and clipboard and native options on all target platforms.",
+      "change": "Configure the smallest guest-local persistent display and supported native and browser viewers on the same session. Preserve guest authentication and disconnect state.",
+      "deliverable": "Private resume path with verified clients and documented platform limitations.",
+      "accept": "A representative mobile native client and browser return to the same running work, no extra session or public endpoint appears, and another user is denied.",
+      "evidence": "Compare running app and unsaved state over a disconnect and reattach. Record actual client versions and supported alternatives. No exhaustive matrix.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m3"
+    },
+    {
+      "id": "LA06-W6",
+      "parent": "LA06-F6",
+      "title": "Set up desired compatible guest applications",
+      "increment": "I7",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Use official packages and native user login in a supported available guest. Configure ChatGPT/Codex and the chosen VS Code, JetBrains and Antigravity applications independently.",
+      "deliverable": "Normal guest applications with persistent profiles and a usable workspace.",
+      "accept": "A real project opens and saves in each claimed app. ChatGPT requires an authorized login and actual Codex work. Minimal-runtime support is claimed only when observed.",
+      "evidence": "Use one desired app first. Observe a regular work action for each additional claimed integration. Media, account or edition limitations hold only that app.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m3"
+    },
+    {
+      "id": "LA06-W7",
+      "parent": "LA06-F7",
+      "title": "Configure a standalone headless service",
+      "increment": "I7",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Use a separate Owner-controlled Compose project with explicit data, backup scope, private ports and restart policy in a suitable authorized Docker environment.",
+      "deliverable": "A useful background service independent of VM console or display lifetime.",
+      "accept": "The workload produces the intended output and retains data after recreation without a GUI, public launch or competing lifecycle owner.",
+      "evidence": "Observe actual service output, restart and preserved state. Confirm only the intended private protocol is available.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m4"
+    },
+    {
+      "id": "LA06-W8",
+      "parent": "LA06-F8",
+      "title": "Support a required portless native service package",
+      "increment": "I7",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "An identified service must need native App Store lifecycle without a browser port, and an independent Compose project must be insufficient. Otherwise omit this change.",
+      "change": "Extend manifest and validation with an explicit no-endpoint variant, carry through install, reservations, gateway, auth and launcher consumers, preserving legacy packages.",
+      "deliverable": "Native lifecycle-only package without fictional proxy, port, address or Open action.",
+      "accept": "The service installs, starts, updates and retains data without exposure. A normal web package still opens.",
+      "evidence": "Use one real package with affected schema and lifecycle checks plus an unchanged web app control.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m4"
+    },
+    {
+      "id": "LA06-W9",
+      "parent": "LA06-F9",
+      "title": "Enable Zed where the guest can render it",
+      "increment": "I7",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "Confirm usable guest Vulkan 1.3 and file chooser, URI and secret portals or supported equivalent in the selected session.",
+      "change": "Use the supported guest release and existing graphical runtime without changing host GPU ownership.",
+      "deliverable": "Usable guest-native Zed on compatible graphics.",
+      "accept": "The guest editor renders, opens a project and saves a change through its normal dialogs.",
+      "evidence": "One real editor action in the intended guest display. If unavailable, retain the explicit limitation and continue other apps.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P06.md#la06-m3"
+    },
+    {
+      "id": "LA07-W1",
+      "parent": "LA07-F1",
+      "title": "Configure local Stalwart for mail, calendars and contacts",
+      "increment": "I8",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Configure the canonical service URL, trusted TLS, recipients, aliases, quotas and private or shared DAV collections. Pair compatible OAuth or scoped native device credentials and configure consistent store capture.",
+      "deliverable": "A private shared Stalwart service with per-account recipients, device access and matching recovery inputs.",
+      "accept": "A permitted device sends and receives local mail, synchronizes a calendar and contact, and cannot access an unshared collection. Revoking the selected credential stops new access.",
+      "evidence": "Use one local recipient pair and intended client. Include the matched account and calendar at the applicable P04 restore checkpoint.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m1"
+    },
+    {
+      "id": "LA07-W2",
+      "parent": "LA07-F2",
+      "title": "Connect optional Bulwark webmail",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [
+        "LA07-W1",
+        "LA02-W9"
+      ],
+      "gate": "Owner selects webmail and the exact installed Stalwart and Bulwark versions support the intended Rauthy sign-in.",
+      "change": "Bind the approved JMAP origin and exact OAuth client to the chosen compatible package. Keep session state protected and external push off.",
+      "deliverable": "One ordinary Bulwark package configured for the chosen server and supported sign-in.",
+      "accept": "The correct user opens and replies from the existing mailbox with no administrative exposure.",
+      "evidence": "Check one authorized sign-in and reply against the chosen pair.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m1"
+    },
+    {
+      "id": "LA07-W3",
+      "parent": "LA07-F3",
+      "title": "Configure supported server-side account aggregation only when qualified",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "Actual provider list and a maintained ready server-side backend support the required bidirectional native-client behavior with approved account access.",
+      "change": "Use supported account connections and sender mappings. Keep providers authoritative, preserve messages and avoid destructive or silent migration.",
+      "deliverable": "A scoped ready backend exposing only selected accounts, with a reversible disconnect.",
+      "accept": "The native client sees only its linked accounts, sends through the correct identity and reflects mail flags, calendar and contact changes in both directions. Disconnect preserves provider data.",
+      "evidence": "Use authorized representative provider accounts and one native client. Check an update in each direction and a clean disconnect.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m1"
+    },
+    {
+      "id": "LA07-W4",
+      "parent": "LA07-F4",
+      "title": "Connect separately approved Internet mail routing",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [
+        "LA07-W1"
+      ],
+      "gate": "Separate owner cutover authorization, approved domain, suitable TCP edge, private path, DNS control and viable outbound IP/PTR or authorized relay.",
+      "change": "With explicit cutover authority, prepare recipients, route only required listeners via the existing suitable edge and private link, configure authenticated outbound delivery, TLS and approved mail DNS. Retain prior records and queues.",
+      "deliverable": "Approved TCP mail route, outbound delivery path, domain records and retained fallback.",
+      "accept": "Own-domain mail arrives and sends with correct authentication and alignment. Unapproved relay and administrative exposure remain denied. Prior routing is recoverable.",
+      "evidence": "Use an authorized sender/recipient pair, inspect delivery and alignment, and retain prior-route recovery details privately.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m1"
+    },
+    {
+      "id": "LA07-W5",
+      "parent": "LA07-F5",
+      "title": "Configure Seafile CE libraries and native clients",
+      "increment": "I8",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Set actual canonical URLs, selected managed storage, supported OAuth or native access, scoped library shares and consistent MariaDB plus data capture. Retain private service links.",
+      "deliverable": "A protected Seafile deployment with real device sync, deliberate sharing and a consistent database/data capture procedure.",
+      "accept": "A permitted native client saves and retrieves a version, a collaborator sees the intended library and a restricted user cannot write it.",
+      "evidence": "Demonstrate one native save and a second permitted read with one denied edit. Include that version and grant in applicable P04 restore evidence.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m2"
+    },
+    {
+      "id": "LA07-W6",
+      "parent": "LA07-F6",
+      "title": "Attach ONLYOFFICE Docs CE to Seafile",
+      "increment": "I8",
+      "disposition": "CONFIGURE",
+      "depends": [
+        "LA07-W5"
+      ],
+      "gate": "",
+      "change": "Provide the compatible CE service through the native package convention. Set the Seahub editor URL, protected JWT pairing, trusted callback connectivity and supported edit formats. Preserve pending saves on outage.",
+      "deliverable": "Ordinary Document Server package and working Seafile editor integration.",
+      "accept": "Two permitted editors save a common document, a restricted reader cannot edit it and reopening in Seafile shows the persisted version.",
+      "evidence": "Co-edit and reopen a representative document through its real callback route, with a denied edit. Confirm the configured format set.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m2"
+    },
+    {
+      "id": "LA07-W7",
+      "parent": "LA07-F7",
+      "title": "Configure Jellyfin video and music access",
+      "increment": "I8",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Select the read-only media source, constrain unused binds, configure separate libraries and user access, then pair supported clients through native login or Quick Connect.",
+      "deliverable": "Scoped video and music libraries with protected metadata and selected media mounts.",
+      "accept": "An authorized device streams video and music without a dashboard prompt. Its user cannot see a restricted library or alter source media.",
+      "evidence": "Play one video and one track, check an inaccessible library and effective read-only source mounts.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m3"
+    },
+    {
+      "id": "LA07-W8",
+      "parent": "LA07-F8",
+      "title": "Package Kavita for folder-based reading",
+      "increment": "I8",
+      "disposition": "CONFIGURE",
+      "depends": [],
+      "gate": "",
+      "change": "Use a community package with official image, protected config, read-only books slot, explicit library grants and compatible client access. Keep unrecognized files untouched.",
+      "deliverable": "Native Kavita package with read-only collection selection, persistent config and protected reader access.",
+      "accept": "An authorized reader opens a sample of each format. An ungranted library stays inaccessible and original files are unmodified.",
+      "evidence": "Scan one representative collection and open both formats via the chosen reader. Confirm original files remain intact.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m3"
+    },
+    {
+      "id": "LA07-W9",
+      "parent": "LA07-F9",
+      "title": "Enable specialist music playback if requested",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "Owner selects a specialist music client experience beyond the required Jellyfin use.",
+      "change": "Map only approved music read-only, keep service data managed, pair the selected Subsonic client and leave outside scrobbling disabled by default.",
+      "deliverable": "An independent private Navidrome library with durable playlists.",
+      "accept": "A permitted client streams a track and retains its playlist after restart.",
+      "evidence": "Play one selection and reopen its playlist with a compatible client.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m3"
+    },
+    {
+      "id": "LA07-W10",
+      "parent": "LA07-F10",
+      "title": "Enable optional audiobook playback",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "Owner selects audiobook support for an actual collection.",
+      "change": "Select the audiobook folder, isolate optional download writes, preserve metadata, restrict library grants and pair the actual client. Account for local tokens on revoke.",
+      "deliverable": "An independent Audiobookshelf library with retained account progress.",
+      "accept": "The intended user resumes a title from a saved position and unrelated libraries stay private.",
+      "evidence": "Use one authorized playback session, reconnect and check progress.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P07.md#la07-m3"
+    },
+    {
+      "id": "LA08-W1",
+      "parent": "LA08-F1",
+      "title": "Detach, operate and return authorized VM displays beside Files",
+      "increment": "I7",
+      "disposition": "DELTA",
+      "depends": [],
+      "gate": "",
+      "change": "Extend MachineRail and the authenticated desktop with transient keyed frames. Transfer MachineDisplay only after prior release. Scope focus, resize, clipboard and closing to each allowed viewer.",
+      "deliverable": "Movable VM windows, basic controls and safe transfer between card, frame and native separate view with single-view mobile fallback.",
+      "accept": "Files stays usable while a VM runs. Restore or repeat open never duplicates a live viewer. Closing leaves the guest and other authorized consoles running. A revoked view disappears.",
+      "evidence": "Use the existing display and console checks and one private browser journey including Files focus during reconnect and deliberate full-screen takeover. Apply member checks only with P06 grants.",
+      "readiness": "READY",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P08.md#la08-m1"
+    },
+    {
+      "id": "LA09-W1",
+      "parent": "LA09-F1",
+      "title": "Package Privatica AC for the existing community store",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "Obtain a compatible released Privatica AC image, its configuration, icon, data and upgrade contract, and an approved Git and image source reachable by the device.",
+      "change": "Add only the Privatica AC store-prefixed package in the trusted repository. Set explicit icon, launch target, protected proxy, required services, persistent paths and supported backup settings.",
+      "deliverable": "Installable Privatica AC manifest and Compose package with stable identity and own icon.",
+      "accept": "A permitted user opens Privatica AC from the native launcher, accesses a conversation after restart and sees no unrequested publication. Prior compatible data survives supported updates.",
+      "evidence": "Use the actual supplied release for one disposable native store install, authenticated open and restart. Include upgrade continuity when a previous package exists.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P09.md#la09-m4"
+    },
+    {
+      "id": "LA09-W2",
+      "parent": "LA09-F2",
+      "title": "Package lightweight TAM for the existing community store",
+      "increment": "I8",
+      "disposition": "CONDITIONAL",
+      "depends": [],
+      "gate": "Obtain a compatible released lightweight TAM image, its configuration, icon, data and upgrade contract, and an approved Git and image source reachable by the device.",
+      "change": "Add only the lightweight TAM store-prefixed package in the trusted repository. Set explicit icon, launch target, protected proxy, required services, persistent paths and supported backup settings.",
+      "deliverable": "Installable lightweight TAM manifest and Compose package with stable identity and own icon.",
+      "accept": "A permitted user opens lightweight TAM from the native launcher, accesses a work item after restart and sees no unrequested publication. Prior compatible data survives supported updates.",
+      "evidence": "Use the actual supplied release for one disposable native store install, authenticated open and restart. Include upgrade continuity when a previous package exists.",
+      "readiness": "CONDITIONAL",
+      "revision": 1,
+      "status": "PLANNED",
+      "spec": "P09.md#la09-m4"
+    }
+  ],
+  "increments": [
+    {
+      "id": "I1",
+      "outcome": "App addresses and entry modes",
+      "spec": "DELIVERY.md#i1"
+    },
+    {
+      "id": "I2",
+      "outcome": "Household access and app SSO",
+      "spec": "DELIVERY.md#i2"
+    },
+    {
+      "id": "I3",
+      "outcome": "Native recovery",
+      "spec": "DELIVERY.md#i3"
+    },
+    {
+      "id": "I4",
+      "outcome": "Storage and Files",
+      "spec": "DELIVERY.md#i4"
+    },
+    {
+      "id": "I5",
+      "outcome": "Extended protection and offline migration",
+      "spec": "DELIVERY.md#i5"
+    },
+    {
+      "id": "I6",
+      "outcome": "Workload network selection",
+      "spec": "DELIVERY.md#i6"
+    },
+    {
+      "id": "I7",
+      "outcome": "Private workspaces and console windows",
+      "spec": "DELIVERY.md#i7"
+    },
+    {
+      "id": "I8",
+      "outcome": "Daily services and independent packages",
+      "spec": "DELIVERY.md#i8"
+    }
+  ],
+  "acceptanceChoices": [
+    {
+      "consumer": "LA05-W5",
+      "oneOf": [
+        "LA05-W2",
+        "LA05-W3"
+      ],
+      "purpose": "Observe an eligible attached app or NAT VM with a direct peer. Each advertised adapter needs its own appropriate observation."
+    }
+  ],
+  "summary": {
+    "capabilities": 9,
+    "modules": 34,
+    "molecules": 56,
+    "requirements": 116,
+    "atoms": 62,
+    "hardEdges": 41,
+    "sourcePaths": 151,
+    "readyRoots": 22,
+    "readiness": {
+      "READY": 50,
+      "CONDITIONAL": 12,
+      "BLOCKED": 0
+    },
+    "atomDisposition": {
+      "REUSE": 0,
+      "CONFIGURE": 13,
+      "DELTA": 37,
+      "BUILD": 0,
+      "CONDITIONAL": 12,
+      "DEFERRED": 0
+    },
+    "requirementDisposition": {
+      "REUSE": 34,
+      "CONFIGURE": 13,
+      "DELTA": 40,
+      "BUILD": 0,
+      "CONDITIONAL": 12,
+      "DEFERRED": 17
+    }
+  },
+  "integrationRules": [
+    {
+      "when": "Enabling new management, publication or VM viewer controls on a public-capable installation",
+      "providers": [
+        "LA02-W1"
+      ],
+      "check": "Require effective private Owner rights for management. Deny public VM access, administrative HTTP/API and WS actions, and MCP. Development may proceed independently on an isolated private target."
+    },
+    {
+      "when": "Claiming correct protected public dashboard and app launch on both entry paths",
+      "providers": [
+        "LA01-W3",
+        "LA02-W2"
+      ],
+      "check": "Use the same linked Owner and one permitted app. Check a public admin denial as well as native private recovery."
+    },
+    {
+      "when": "Publishing a native HTTP client endpoint without an interactive dashboard login",
+      "providers": [
+        "LA01-W4",
+        "LA02-W1"
+      ],
+      "check": "Require a reviewed service-specific authenticated listener. Unverified services remain private or browser-protected."
+    },
+    {
+      "when": "Binding an app client to a P01-derived address",
+      "providers": [
+        "LA01-W1",
+        "LA02-W8"
+      ],
+      "requirements": [
+        "LA01-R3",
+        "LA02-R13"
+      ],
+      "check": "Resolve the currently approved endpoint before registration. A separately verified private HTTPS endpoint needs no P01 setting."
+    },
+    {
+      "when": "Claiming managed app SSO for a selected service",
+      "providers": [
+        "LA02-W9"
+      ],
+      "check": "Use a real compatible installed app, an explicitly linked user and denial after withdrawal. Never require an arbitrary named pilot."
+    },
+    {
+      "when": "Exposing an additional mounted subfolder to a managed SMB member",
+      "providers": [
+        "LA03-W4",
+        "LA02-W7"
+      ],
+      "check": "Use only the resolved root and the effective mode at the protocol boundary. Withhold it on loss or downgrade.",
+      "requirements": [
+        "LA03-R8",
+        "LA02-R12"
+      ]
+    },
+    {
+      "when": "Offering a selected Time Machine destination to a managed member",
+      "providers": [
+        "LA04-W10",
+        "LA02-W7"
+      ],
+      "check": "Enforce effective write rights. An owner-only destination can use existing SMB rights independently."
+    },
+    {
+      "when": "Claiming full recovery for a point containing required supplemental sources",
+      "providers": [
+        "LA04-W8"
+      ],
+      "check": "Verify each exact pinned child and mapped target before activation. A primary-only reader must refuse that activation."
+    },
+    {
+      "when": "Using an opted-in additional internal disk as a repository",
+      "providers": [
+        "LA03-W2",
+        "LA04-W11"
+      ],
+      "check": "Require a genuinely independent backing and a positive identity match at reopen."
+    },
+    {
+      "when": "Offering a catalog VM on a selected extra root",
+      "providers": [
+        "LA03-W6"
+      ],
+      "check": "Resolve the actual backing and refuse an absent or unsuitable disk. Default local guests remain available."
+    },
+    {
+      "when": "Offering a named direct profile to a NAT guest",
+      "providers": [
+        "LA05-W3"
+      ],
+      "check": "Bind the selected source to the requested egress, including its DNS. A default guest underlay requires no selector."
+    },
+    {
+      "when": "Offering a console frame to an assigned member",
+      "providers": [
+        "LA08-W1",
+        "LA06-W2"
+      ],
+      "check": "Apply scoped authorization, closure of active console and audio on revoke, and filtering of events and controls."
+    },
+    {
+      "when": "Claiming a desired guest application survives thin-client reconnection",
+      "providers": [
+        "LA06-W5",
+        "LA06-W6"
+      ],
+      "check": "Observe the same running app session in the private browser and native client. Check Zed separately only if selected."
+    },
+    {
+      "when": "Claiming native protection for a selected service database",
+      "providers": [
+        "LA04-W12"
+      ],
+      "check": "Prove a matched restore of the requested data using that service's supported consistency boundary. Add the supplemental rule for external data."
+    }
+  ]
+}
